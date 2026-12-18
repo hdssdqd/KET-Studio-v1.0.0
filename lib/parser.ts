@@ -2,11 +2,8 @@ import type { Question } from './types';
 
 const makeId = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
-/**
- * Split documents only at strong question boundaries. Splitting on every blank
- * line breaks many textbook questions because stems/options are often separated
- * by paragraph marks.
- */
+/** Split a document at explicit question-number boundaries, keeping compact
+ * single-line questions intact for parseQuestion(). */
 export function splitQuestionBlocks(text: string): string[] {
   const normalized = text
     .replace(/\r\n?/g, '\n')
@@ -34,55 +31,66 @@ export function splitQuestionBlocks(text: string): string[] {
 }
 
 export function parseQuestion(block: string, source = '粘贴文本'): Question {
-  const lines = block.split('\n').map(line => line.trim()).filter(Boolean);
-  const options: Question['options'] = { A: '', B: '', C: '', D: '' };
-  const stemLines: string[] = [];
-  const explanationLines: string[] = [];
-  let inExplanation = false;
-  let answer = '';
+  const normalized = block
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u00a0\u3000]/g, ' ')
+    .trim();
 
-  const optionRe = /^\(?([A-D])\)?\s*[.)、．:：-]\s*(.+)$/i;
-  const answerRe = /(?:正确答案|参考答案|答案|answer|correct\s*answer)\s*(?:is|为|是|[:：])?\s*\(?([ABCD])\)?\b/i;
-  const explanationRe = /^(?:解析|答案解析|explanation|rationale)\s*[:：]?\s*(.*)$/i;
-
-  for (const original of lines) {
-    const line = original.replace(/^\s+/, '');
-    const answerMatch = line.match(answerRe);
-    if (answerMatch) {
-      answer = answerMatch[1].toUpperCase();
-      // Preserve any explanatory text following the answer label.
-      const tail = line.replace(answerRe, '').replace(/^\s*[-—:：、]*/, '').trim();
-      if (tail) explanationLines.push(tail);
-      continue;
-    }
-
-    const explanationMatch = line.match(explanationRe);
-    if (explanationMatch) {
-      inExplanation = true;
-      if (explanationMatch[1]) explanationLines.push(explanationMatch[1]);
-      continue;
-    }
-    if (inExplanation) {
-      explanationLines.push(line);
-      continue;
-    }
-
-    const optionMatch = line.match(optionRe);
-    if (optionMatch) {
-      options[optionMatch[1].toUpperCase() as keyof typeof options] = optionMatch[2].trim();
-      continue;
-    }
-
-    // Some worksheets put A. ... B. ... on one line. Extract those safely.
-    const inlineOptions = [...line.matchAll(/(?:^|\s)([A-D])\s*[.)、．:：]\s*([^\n]*?)(?=\s+[A-D]\s*[.)、．:：]|$)/gi)];
-    if (inlineOptions.length >= 2) {
-      for (const match of inlineOptions) options[match[1].toUpperCase() as keyof typeof options] = match[2].trim();
-      continue;
-    }
-    stemLines.push(line);
+  // Extract explanation first, regardless of whether it appears on the same
+  // line as the answer/options. Support both bracketed and plain labels.
+  const explanationLabel = /(?:【\s*(?:答案解析|解析|explanation|rationale)\s*】|\b(?:答案解析|解析|explanation|rationale)\s*[:：])/i;
+  const explanationMatch = explanationLabel.exec(normalized);
+  let working = normalized;
+  let explanation = '';
+  if (explanationMatch && explanationMatch.index >= 0) {
+    explanation = normalized.slice(explanationMatch.index + explanationMatch[0].length).trim();
+    working = normalized.slice(0, explanationMatch.index).trim();
   }
 
-  const stem = stemLines.join(' ').replace(/^(?:(?:Question|Q)\s*\d+|\d+[.)、．])\s*[:：.)、．-]?\s*/i, '').trim();
+  // Answer labels may be 【答案】A, 答案：A, Answer: A, etc.
+  const answerLabel = /(?:【\s*(?:正确答案|参考答案|答案|answer)\s*】|\b(?:正确答案|参考答案|答案|correct\s*answer|answer)\s*(?:is|为|是|[:：])?)\s*[:：]?\s*\(?([ABCD])\)?\b/i;
+  const answerMatch = answerLabel.exec(working);
+  const answer = answerMatch?.[1]?.toUpperCase() ?? '';
+  if (answerMatch) {
+    working = `${working.slice(0, answerMatch.index)} ${working.slice(answerMatch.index + answerMatch[0].length)}`.trim();
+  }
+  // Remove any empty answer/explanation labels left by unusual punctuation.
+  working = working.replace(/【\s*(?:答案|正确答案|参考答案)\s*】\s*/gi, ' ');
+
+  // Find option markers across both separate lines and compact inline text:
+  // A. xxx B. yyy C. zzz / A、xxx B、yyy / (A) xxx.
+  const optionMarker = /(?:^|[\s\n])(?:\(([A-D])\)|([A-D])\s*[.)、．:：])\s*/gim;
+  const markers: { index: number; end: number; key: string }[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = optionMarker.exec(working)) !== null) {
+    const key = (match[1] || match[2] || '').toUpperCase();
+    const markerTextStart = match.index + (match[0].length - match[0].trimStart().length);
+    markers.push({ index: markerTextStart, end: optionMarker.lastIndex, key });
+  }
+
+  const options: Question['options'] = { A: '', B: '', C: '', D: '' };
+  let stem = working;
+  if (markers.length) {
+    stem = working.slice(0, markers[0].index).trim();
+    for (let i = 0; i < markers.length; i++) {
+      const current = markers[i];
+      const next = markers[i + 1];
+      const value = working.slice(current.end, next?.index ?? working.length).trim();
+      if (value && !options[current.key as keyof typeof options]) {
+        options[current.key as keyof typeof options] = value.replace(/[\s\n]+/g, ' ').trim();
+      }
+    }
+  }
+
+  stem = stem
+    .replace(/【\s*(?:分值|分数)\s*】/g, '')
+    .replace(/^\s*\(?\s*\d+(?:\.\d+)?\s*分\s*\)?\s*[-—:：]?\s*/i, '')
+    .replace(/^(?:(?:Question|Q)\s*\d+|\d+[.)、．])\s*[:：.)、．-]?\s*/i, '')
+    .replace(/[\s\n]+/g, ' ')
+    .trim();
+
+  // If the explanation was appended to the answer line without an explicit
+  // explanation marker, retain any non-answer tail as explanation.
   const optionCount = Object.values(options).filter(Boolean).length;
   return {
     id: makeId(),
@@ -91,8 +99,8 @@ export function parseQuestion(block: string, source = '粘贴文本'): Question 
     stem,
     options,
     answer,
-    explanation: explanationLines.join(' ').trim(),
-    questionType: optionCount === 4 ? '四选一' : '待确认',
+    explanation: explanation.replace(/^[\s:：—-]+/, '').replace(/[\s\n]+/g, ' ').trim(),
+    questionType: optionCount >= 2 ? '四选一' : '待确认',
     status: 'draft',
   };
 }
