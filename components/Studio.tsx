@@ -48,10 +48,42 @@ export default function Studio(){
     if(!mime){setNotice('当前浏览器没有可用的视频编码格式。');return;}
     const slides=[{title:'题目',body:`${q.stem}\n\nA. ${q.options.A}\nB. ${q.options.B}\nC. ${q.options.C}\nD. ${q.options.D}`},{title:'考点导入',body:q.teaching.intro},{title:'核心讲解',body:q.teaching.explanation},...(['A','B','C','D'] as const).map(key=>({title:`选项 ${key} 辨析`,body:q.teaching!.options[key]})),{title:'答案揭晓',body:`${q.answer?`正确答案：${q.answer}\n`:''}${q.teaching.answerReveal}`},...q.teaching.cards.map(card=>({title:card.title,body:card.content}))];
     const pages=slides.flatMap(slide=>{ctx.font='30px Arial';const lines:string[]=[];let line='';for(const char of slide.body){if(ctx.measureText(line+char).width>1080){lines.push(line);line=char;}else line+=char;}if(line)lines.push(line);const chunks:string[]=[];for(let i=0;i<Math.max(1,lines.length);i+=7)chunks.push(lines.slice(i,i+7).join('\n'));return chunks.map((body,index)=>({title:index?`${slide.title}（续）`:slide.title,body}));});
-    let audioElement:HTMLAudioElement|undefined;let hasAudio=false;let audioDuration=0;let metadataReady:Promise<void>|undefined;let playAttempt:Promise<boolean>|undefined;
-    if(audioUrl&&audioForQuestion===q.id){audioElement=new Audio(audioUrl);audioElement.preload='auto';metadataReady=new Promise<void>(resolve=>{audioElement!.addEventListener('loadedmetadata',()=>resolve(),{once:true});audioElement!.addEventListener('error',()=>resolve(),{once:true});audioElement!.load();});}
+    let audioElement:HTMLAudioElement|undefined;let hasAudio=false;let audioDuration=0;let playAttempt:Promise<boolean>|undefined;
+    if(audioUrl&&audioForQuestion===q.id){
+      audioElement=new Audio(audioUrl);
+      audioElement.preload='auto';
+      audioElement.load();
+      await new Promise<void>(resolve=>{
+        if(audioElement!.readyState>=HTMLMediaElement.HAVE_METADATA){resolve();return;}
+        const done=()=>resolve();
+        audioElement!.addEventListener('loadedmetadata',done,{once:true});
+        audioElement!.addEventListener('error',done,{once:true});
+        window.setTimeout(done,10000);
+      });
+      if(audioElement.error||audioElement.readyState<HTMLMediaElement.HAVE_METADATA||!Number.isFinite(audioElement.duration)||audioElement.duration<=0){
+        setNotice('配音音频尚未成功加载，暂时无法制作带声音的视频。请重新生成配音并试听后再试。');
+        return;
+      }
+      audioDuration=audioElement.duration;
+    }
     const stream=canvas.captureStream(25);
-    if(audioElement){const audioWithCapture=audioElement as HTMLAudioElement&{captureStream?:()=>MediaStream;mozCaptureStream?:()=>MediaStream};const capture=audioWithCapture.captureStream||audioWithCapture.mozCaptureStream;if(capture){try{const audioStream=capture.call(audioElement);const tracks=audioStream.getAudioTracks();tracks.forEach(track=>stream.addTrack(track));hasAudio=tracks.length>0;}catch{hasAudio=false;}}}
+    if(audioElement){
+      const audioWithCapture=audioElement as HTMLAudioElement&{captureStream?:()=>MediaStream;mozCaptureStream?:()=>MediaStream};
+      const capture=audioWithCapture.captureStream||audioWithCapture.mozCaptureStream;
+      if(capture){
+        try{
+          const audioStream=capture.call(audioElement);
+          const tracks=audioStream.getAudioTracks();
+          tracks.forEach(track=>stream.addTrack(track));
+          hasAudio=tracks.some(track=>track.readyState==='live');
+        }catch{hasAudio=false;}
+      }
+      if(!hasAudio){
+        stream.getTracks().forEach(track=>track.stop());
+        setNotice('浏览器没有成功提取配音音轨。请使用最新版 Chrome 或 Edge，并先试听配音后重试。');
+        return;
+      }
+    }
     let recorder:MediaRecorder;try{recorder=new MediaRecorder(stream,{mimeType:mime});}catch{stream.getTracks().forEach(track=>track.stop());setNotice('浏览器无法创建视频编码器，请更新 Chrome/Edge 或改用支持的 WebM 格式。');return;}const chunks:BlobPart[]=[];
     recorder.ondataavailable=event=>{if(event.data.size)chunks.push(event.data);};
     recorder.onstop=async()=>{
@@ -99,8 +131,7 @@ export default function Studio(){
     };
     setNotice((videoFormat==='mp4'?'正在录制视频，完成后将转码为 MP4… ':'正在生成 WebM 视频… ')+(hasAudio?'包含配音和字幕，请保持页面打开。':'本题没有可用的音频轨道，请保持页面打开。'));
     recorder.start(500);
-    if(audioElement&&hasAudio){playAttempt=audioElement.play().then(()=>true).catch(()=>false);}
-    if(metadataReady){await metadataReady;if(Number.isFinite(audioElement?.duration)&&audioElement!.duration>0)audioDuration=audioElement!.duration;}
+    if(audioElement&&hasAudio){audioElement.currentTime=0;playAttempt=audioElement.play().then(()=>true).catch(()=>false);}
     const totalSeconds=Math.max(audioDuration||0,q.teaching.estimatedSeconds||0,pages.length*2.6)+1;
     const cues=subtitleCues(q.teaching.script,totalSeconds);
     if(playAttempt&&!await playAttempt)setNotice('浏览器阻止了音频播放，本次视频可能没有声音；请先试听配音后重试。');
