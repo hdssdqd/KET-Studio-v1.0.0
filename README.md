@@ -10,7 +10,7 @@ KET Studio is a browser-based workspace for turning KET practice questions into 
 - Heuristic question splitting and A/B/C/D/answer/explanation parsing, followed by manual editing.
 - IndexedDB local persistence for question records, teaching content, and import status. Original uploaded files and generated audio/video blobs are not persisted.
 - Server-side OpenAI-compatible Chat Completions proxy with schema validation for lesson content and exactly four knowledge cards.
-- OpenAI-compatible Speech API proxy. API keys remain on the server.
+- Microsoft Edge online TTS speech generation via `node-edge-tts`; no TTS API key or paid speech-provider credential is required.
 - PPTX generation, standalone HTML export, and ZIP export containing each completed question's PPTX, HTML, and JSON data.
 - Sequential browser-side task queue, pause-after-current-item, retry by rerunning unfinished/failed questions, and per-question status.
 - Browser MediaRecorder export with simple burned-in subtitles. The app also exports an estimated-timing SRT file and includes it in batch ZIPs. It attempts to include generated TTS audio when the browser supports audio capture; otherwise the video is silent. Output format is whichever supported MIME type the browser reports (MP4 or WebM); no transcoding is performed.
@@ -47,10 +47,7 @@ Open http://localhost:3000.
 - `LLM_API_KEY`: required for lesson generation.
 - `LLM_BASE_URL`: defaults to `https://api.openai.com/v1`.
 - `LLM_MODEL`: defaults to `gpt-4o-mini`.
-- `TTS_API_KEY`: required for speech generation.
-- `TTS_API_URL`: defaults to `https://api.openai.com/v1/audio/speech`.
-- `TTS_MODEL`: defaults to `gpt-4o-mini-tts`.
-- `TTS_VOICE`: defaults to `alloy`.
+- Speech generation uses Microsoft Edge TTS with the default `zh-CN-XiaoyiNeural` voice. No TTS environment variables are required.
 
 Never put API keys in client-side code or commit `.env.local`.
 
