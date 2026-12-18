@@ -22,6 +22,7 @@ const contentSchema = z.object({
     content: z.string(),
   })).length(4),
   script: z.string(),
+  videoScript: z.string().optional(),
   estimatedSeconds: z.number().int().min(20).max(900),
 });
 
@@ -100,6 +101,7 @@ function normalizeContent(input: unknown): unknown {
       };
     }),
     script: toText(input.script, ['text', 'content', 'segments', 'lines', 'sentences']),
+    videoScript: toText(input.videoScript, ['text', 'content', 'segments', 'lines', 'sentences']),
     estimatedSeconds: typeof input.estimatedSeconds === 'string'
       ? Number.parseInt(input.estimatedSeconds, 10)
       : (typeof input.estimatedSeconds === 'number' ? input.estimatedSeconds : 90),
@@ -144,7 +146,7 @@ export async function POST(req: Request) {
     if (!key) return NextResponse.json({ error: '尚未配置 LLM_API_KEY。请在 Vercel 环境变量中设置后再生成。' }, { status: 503 });
     const base = (process.env.LLM_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
     const model = process.env.LLM_MODEL || 'gpt-4o-mini';
-    const prompt = `你是一名专业的 Cambridge A2 Key（KET）英语教师。请为教师生成准确、自然、适合课堂口头讲解的中文教学内容。\n\n硬性规则：\n1. 先讲题意与考点，再依次辨析 A、B、C、D；在四项辨析全部结束前，不得泄露正确答案。\n2. 已提供答案时必须严格遵循；未提供答案时不得猜测或编造，answerReveal 中明确提示教师补充答案。\n3. 每个选项都必须解释为什么合适或不合适；不能只重复选项。\n4. 不得编造题目未提供的上下文。\n5. cards 必须恰好四张，kind 分别为“考点卡”“易错点卡”“记忆点卡”“拓展卡”。\n6. script 必须是一个完整字符串，不要返回数组；options.A-D 必须各是一个字符串，不要返回对象。\n7. 只输出一个 JSON 对象，不要输出 Markdown 代码围栏、前言或 JSON 之后的补充说明。\n8. estimatedSeconds 必须是 20 到 900 之间的整数。\n\n请严格按照以下 JSON 结构输出：\n{"intro":"...","explanation":"...","options":{"A":"...","B":"...","C":"...","D":"..."},"answerReveal":"...","cards":[{"kind":"考点卡","title":"...","content":"..."},{"kind":"易错点卡","title":"...","content":"..."},{"kind":"记忆点卡","title":"...","content":"..."},{"kind":"拓展卡","title":"...","content":"..."}],"script":"...","estimatedSeconds":90}\n\n题目：${input.stem}\n选项：${JSON.stringify(input.options)}\n已知答案：${input.answer || '未提供，不得猜测'}\n已有解析：${input.explanation || '无'}`;
+    const prompt = `你是一名专业的 Cambridge A2 Key（KET）英语教师。请为教师生成准确、自然、适合课堂口头讲解的中文教学内容。\n\n硬性规则：\n1. 先讲题意与考点，再依次辨析 A、B、C、D；在四项辨析全部结束前，不得泄露正确答案。\n2. 已提供答案时必须严格遵循；未提供答案时不得猜测或编造，answerReveal 中明确提示教师补充答案。\n3. 每个选项都必须解释为什么合适或不合适；不能只重复选项。\n4. 不得编造题目未提供的上下文。\n5. cards 必须恰好四张，kind 分别为“考点卡”“易错点卡”“记忆点卡”“拓展卡”。\n6. script 是完整详细讲解稿；videoScript 是视频实际朗读稿，必须控制在约 130–170 个汉字（不含标点），适合约 1 分钟自然语速。videoScript 必须包含题意/考点、四个选项的关键辨析、答案揭晓；不得遗漏关键教学依据，不得添加废话。复杂题可略超字数，但以准确完整为先。两个字段都必须是字符串，不要返回数组；options.A-D 必须各是一个字符串，不要返回对象。\n7. 只输出一个 JSON 对象，不要输出 Markdown 代码围栏、前言或 JSON 之后的补充说明。\n8. estimatedSeconds 请按 videoScript 的自然朗读时长估算，通常约 60 秒；必须是 20 到 120 之间的整数。\n\n请严格按照以下 JSON 结构输出：\n{"intro":"...","explanation":"...","options":{"A":"...","B":"...","C":"...","D":"..."},"answerReveal":"...","cards":[{"kind":"考点卡","title":"...","content":"..."},{"kind":"易错点卡","title":"...","content":"..."},{"kind":"记忆点卡","title":"...","content":"..."},{"kind":"拓展卡","title":"...","content":"..."}],"script":"...","estimatedSeconds":90}\n\n题目：${input.stem}\n选项：${JSON.stringify(input.options)}\n已知答案：${input.answer || '未提供，不得猜测'}\n已有解析：${input.explanation || '无'}`;
 
     let lastError = '生成失败';
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -158,7 +160,7 @@ export async function POST(req: Request) {
           response_format: { type: 'json_object' },
           messages: [
             { role: 'system', content: '你是严谨的 KET 教学内容生成器。必须输出单个合法 JSON 对象。options.A-D 和 script 最终都必须转换为字符串；选项若以对象或数组给出，请提取其中的 text/label/value/content；讲解稿若以句子数组给出，请按顺序合并。' },
-            { role: 'user', content: attempt === 0 ? prompt : `${prompt}\n\n上一次输出未通过数据结构检查。请重新生成完整 JSON，尤其确保 options.A-D 各自包含选项的可读文本，script 是完整讲解稿；不要在 JSON 后附加解释文字。` },
+            { role: 'user', content: attempt === 0 ? prompt : `${prompt}\n\n上一次输出未通过数据结构检查。请重新生成完整 JSON，尤其确保 options.A-D 各自包含选项的可读文本，script 是完整讲解稿，videoScript 是约 130–170 字的精简口播稿；不要在 JSON 后附加解释文字。` },
           ],
         }),
         signal: AbortSignal.timeout(55_000),
