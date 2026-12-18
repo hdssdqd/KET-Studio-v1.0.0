@@ -113,25 +113,25 @@ export default function Studio(){
       if(segment.kind==='question'){
         drawHeader('01  /  READ','先读题目');rounded(68,200,1144,420,28,'#FFFFFF','#F0DDCB');
         rounded(94,225,112,34,11,'#FFF0E2');ctx.fillStyle=palette.orangeDark;ctx.font='bold 16px "Microsoft YaHei",sans-serif';ctx.fillText('QUESTION',111,248);
-        fitRich(spokenStem,102,318,1055,3,48,26);
+        fitRich(spokenStem,102,318,1055,3,48);
         ['A','B','C','D'].forEach((key,index)=>optionCard(key as 'A'|'B'|'C'|'D',102+(index%2)*535,445+Math.floor(index/2)*82,510,68));
       }else if(segment.kind==='option'){
         drawHeader('02  /  THINK','逐项分析');rounded(68,200,1144,420,28,'#FFFFFF','#F0DDCB');
         rounded(96,225,1088,66,18,'#FFF5EC');ctx.fillStyle=palette.orangeDark;ctx.font='bold 23px "Microsoft YaHei",sans-serif';ctx.fillText('看清选项，再判断理由',122,266);
         ['A','B','C','D'].forEach((key,index)=>optionCard(key as 'A'|'B'|'C'|'D',102+(index%2)*535,322+Math.floor(index/2)*116,510,94,key===segment.option));
         rounded(102,560,1080,48,14,'#FCE8D7');ctx.fillStyle=palette.orangeDark;ctx.font='bold 20px "Microsoft YaHei",sans-serif';ctx.fillText('重点辨析',124,591);
-        fitRich(q.teaching!.options[segment.option!],250,591,900,1,28,22);
+        fitRich(q.teaching!.options[segment.option!],250,591,900,1,28);
       }else if(segment.kind==='answer'){
         drawHeader('03  /  ANSWER','答案揭晓');rounded(68,200,1144,420,28,'#FFFFFF','#F0DDCB');
         rounded(110,250,1060,120,24,'#EAF4EA','#CDE3D0');ctx.fillStyle='#34764A';ctx.font='bold 25px "Microsoft YaHei",sans-serif';ctx.fillText('正确答案',148,298);
         ctx.fillStyle='#245B37';ctx.font='bold 58px Arial,sans-serif';ctx.fillText(q.answer||'—',150,355);
-        fitRich(q.teaching!.answerReveal,150,450,970,3,42,25);
+        fitRich(q.teaching!.answerReveal,150,450,970,3,42);
       }else{
         const item=cards[segment.cardIndex||0];drawHeader('04  /  KEY POINTS',item?.title||'知识小结');
         rounded(68,200,1144,420,28,'#FFFFFF','#F0DDCB');rounded(108,240,1064,340,26,'#FFF5EC','#F0D5BD');
         rounded(145,278,126,40,12,palette.orange);ctx.fillStyle='#FFFFFF';ctx.font='bold 18px "Microsoft YaHei",sans-serif';ctx.fillText(String((segment.cardIndex||0)+1).padStart(2,'0')+' / 03',166,305);
         ctx.fillStyle=palette.ink;ctx.font='bold 36px "Microsoft YaHei","PingFang SC",sans-serif';ctx.fillText(item?.title||'知识点',145,385);
-        fitRich(item?.card?.content||segment.text,150,455,960,3,48,28);rounded(145,540,220,5,3,palette.orange);
+        fitRich(item?.card?.content||segment.text,150,455,960,3,48);rounded(145,540,220,5,3,palette.orange);
       }
     };
 
