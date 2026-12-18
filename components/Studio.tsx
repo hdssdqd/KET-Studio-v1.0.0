@@ -129,7 +129,7 @@ export default function Studio(){
       if(segment.kind==='question'){
         drawHeader('01  /  READ','先读题目');rounded(68,200,1144,420,28,'#FFFFFF','#F0DDCB');
         rounded(94,225,112,34,11,'#FFF0E2');ctx.fillStyle=palette.orangeDark;ctx.font='bold 16px "Microsoft YaHei",sans-serif';ctx.fillText('QUESTION',111,248);
-        fitRich(q.stem,102,318,1055,3,48);
+        fitPlain(q.stem,102,318,1055,3,48);
         ['A','B','C'].forEach((key,index)=>optionCard(key as 'A'|'B'|'C',102+(index%2)*535,445+Math.floor(index/2)*82,510,68));
       }else if(segment.kind==='option'){
         drawHeader('02  /  THINK','逐项分析');rounded(68,200,1144,420,28,'#FFFFFF','#F0DDCB');
@@ -141,7 +141,7 @@ export default function Studio(){
         drawHeader('03  /  ANSWER','答案揭晓');rounded(68,200,1144,420,28,'#FFFFFF','#F0DDCB');
         rounded(110,250,1060,120,24,'#EAF4EA','#CDE3D0');ctx.fillStyle='#34764A';ctx.font='bold 25px "Microsoft YaHei",sans-serif';ctx.fillText('正确答案',148,298);
         ctx.fillStyle='#245B37';ctx.font='bold 58px Arial,sans-serif';ctx.fillText(q.answer||'—',150,355);
-        fitRich(q.teaching!.answerReveal,150,450,970,3,42);
+        fitPlain(q.teaching!.answerReveal,150,450,970,3,42);
       }else{
         const item=cards[segment.cardIndex||0];drawHeader('04  /  KEY POINTS',item?.title||'知识小结');
         rounded(68,200,1144,420,28,'#FFFFFF','#F0DDCB');rounded(108,240,1064,340,26,'#FFF5EC','#F0D5BD');
