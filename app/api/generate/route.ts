@@ -23,7 +23,7 @@ const contentSchema = z.object({
   })).length(4),
   script: z.string(),
   videoScript: z.string().optional(),
-  estimatedSeconds: z.number().int().min(20).max(900),
+  estimatedSeconds: z.number().int().min(20).max(120),
 });
 
 type JsonRecord = Record<string, unknown>;
