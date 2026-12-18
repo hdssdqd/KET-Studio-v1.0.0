@@ -10,54 +10,169 @@ const inputSchema = z.object({
   answer: z.enum(['A', 'B', 'C', 'D']).optional().or(z.literal('')),
   explanation: z.string().max(8000).optional(),
 });
+
 const contentSchema = z.object({
   intro: z.string(),
   explanation: z.string(),
   options: z.object({ A: z.string(), B: z.string(), C: z.string(), D: z.string() }),
   answerReveal: z.string(),
-  cards: z.array(z.object({ kind: z.enum(['考点卡', '易错点卡', '记忆点卡', '拓展卡']), title: z.string(), content: z.string() })).length(4),
+  cards: z.array(z.object({
+    kind: z.enum(['考点卡', '易错点卡', '记忆点卡', '拓展卡']),
+    title: z.string(),
+    content: z.string(),
+  })).length(4),
   script: z.string(),
   estimatedSeconds: z.number().int().min(20).max(900),
 });
+
+type JsonRecord = Record<string, unknown>;
+
+function isRecord(value: unknown): value is JsonRecord {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// Models sometimes return a useful field as an object or array rather than a string.
+// Convert common variants into the stable string shape consumed by the UI.
+function toText(value: unknown, preferredKeys: string[] = []): string {
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (Array.isArray(value)) {
+    return value.map(item => toText(item, preferredKeys)).filter(Boolean).join('\n');
+  }
+  if (isRecord(value)) {
+    const keys = [...preferredKeys, 'text', 'content', 'explanation', 'description', 'script', 'value', 'label', 'title', 'lines', 'segments'];
+    for (const key of keys) {
+      if (key in value) {
+        const result = toText(value[key], preferredKeys);
+        if (result) return result;
+      }
+    }
+    return Object.entries(value)
+      .map(([key, item]) => {
+        const text = toText(item, preferredKeys);
+        return text ? `${key}：${text}` : '';
+      })
+      .filter(Boolean)
+      .join('\n');
+  }
+  return '';
+}
+
+function normalizeContent(input: unknown): unknown {
+  if (!isRecord(input)) return input;
+  const options = isRecord(input.options) ? input.options : {};
+  const cards = Array.isArray(input.cards) ? input.cards : [];
+  return {
+    ...input,
+    intro: toText(input.intro, ['text', 'content']),
+    explanation: toText(input.explanation, ['text', 'content']),
+    options: {
+      A: toText(options.A, ['explanation', 'text', 'content', 'description']),
+      B: toText(options.B, ['explanation', 'text', 'content', 'description']),
+      C: toText(options.C, ['explanation', 'text', 'content', 'description']),
+      D: toText(options.D, ['explanation', 'text', 'content', 'description']),
+    },
+    answerReveal: toText(input.answerReveal, ['text', 'content', 'explanation']),
+    cards: cards.map(card => {
+      if (!isRecord(card)) return card;
+      return {
+        ...card,
+        kind: toText(card.kind),
+        title: toText(card.title, ['text', 'content']),
+        content: toText(card.content, ['text', 'explanation', 'description']),
+      };
+    }),
+    script: toText(input.script, ['text', 'content', 'segments', 'lines']),
+    estimatedSeconds: typeof input.estimatedSeconds === 'string'
+      ? Number.parseInt(input.estimatedSeconds, 10)
+      : input.estimatedSeconds,
+  };
+}
+
+function extractJson(raw: string): unknown {
+  const cleaned = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+  try { return JSON.parse(cleaned); } catch { /* Try to isolate the first complete JSON object. */ }
+  const start = cleaned.indexOf('{');
+  if (start < 0) throw new Error('模型返回内容中没有找到 JSON 对象');
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < cleaned.length; i++) {
+    const char = cleaned[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === '\\') escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') inString = true;
+    else if (char === '{') depth++;
+    else if (char === '}') {
+      depth--;
+      if (depth === 0) return JSON.parse(cleaned.slice(start, i + 1));
+    }
+  }
+  throw new Error('模型返回的 JSON 不完整，可能因输出长度不足而被截断，请重试。');
+}
+
+function validateContent(raw: string) {
+  const parsed = extractJson(raw);
+  return contentSchema.parse(normalizeContent(parsed));
+}
 
 export async function POST(req: Request) {
   try {
     const input = inputSchema.parse(await req.json());
     const key = process.env.LLM_API_KEY;
     if (!key) return NextResponse.json({ error: '尚未配置 LLM_API_KEY。请在 Vercel 环境变量中设置后再生成。' }, { status: 503 });
-
     const base = (process.env.LLM_BASE_URL || 'https://api.openai.com/v1').replace(/\/$/, '');
-    const prompt = `你是一名专业的 Cambridge A2 Key（KET）英语教师。请为教师生成准确、自然、适合课堂口头讲解的中文教学内容。\n\n硬性规则：\n1. 先讲题意与考点，再依次辨析 A、B、C、D；在四项辨析全部结束前，不得泄露正确答案。\n2. 已提供答案时必须严格遵循；未提供答案时不得猜测或编造，answerReveal 中明确提示教师补充答案。\n3. 每个选项都必须解释为什么合适或不合适；不能只重复选项。\n4. 不得编造题目未提供的上下文。\n5. cards 必须恰好四张，kind 分别为“考点卡”“易错点卡”“记忆点卡”“拓展卡”。\n6. script 必须按课堂实际讲解顺序组织，先辨析后揭晓答案。\n7. 仅输出 JSON，字段为 intro, explanation, options(A-D), answerReveal, cards[{kind,title,content}], script, estimatedSeconds。\n\n题目：${input.stem}\n选项：${JSON.stringify(input.options)}\n已知答案：${input.answer || '未提供，不得猜测'}\n已有解析：${input.explanation || '无'}`;
+    const model = process.env.LLM_MODEL || 'gpt-4o-mini';
+    const prompt = `你是一名专业的 Cambridge A2 Key（KET）英语教师。请为教师生成准确、自然、适合课堂口头讲解的中文教学内容。\n\n硬性规则：\n1. 先讲题意与考点，再依次辨析 A、B、C、D；在四项辨析全部结束前，不得泄露正确答案。\n2. 已提供答案时必须严格遵循；未提供答案时不得猜测或编造，answerReveal 中明确提示教师补充答案。\n3. 每个选项都必须解释为什么合适或不合适；不能只重复选项。\n4. 不得编造题目未提供的上下文。\n5. cards 必须恰好四张，kind 分别为“考点卡”“易错点卡”“记忆点卡”“拓展卡”。\n6. script 必须是一个完整字符串，不要返回数组；options.A-D 必须各是一个字符串，不要返回对象。\n7. 只输出一个 JSON 对象，不要输出 Markdown 代码围栏、前言或 JSON 之后的补充说明。\n8. estimatedSeconds 必须是 20 到 900 之间的整数。\n\n请严格按照以下 JSON 结构输出：\n{"intro":"...","explanation":"...","options":{"A":"...","B":"...","C":"...","D":"..."},"answerReveal":"...","cards":[{"kind":"考点卡","title":"...","content":"..."},{"kind":"易错点卡","title":"...","content":"..."},{"kind":"记忆点卡","title":"...","content":"..."},{"kind":"拓展卡","title":"...","content":"..."}],"script":"...","estimatedSeconds":90}\n\n题目：${input.stem}\n选项：${JSON.stringify(input.options)}\n已知答案：${input.answer || '未提供，不得猜测'}\n已有解析：${input.explanation || '无'}`;
 
-    const upstream = await fetch(`${base}/chat/completions`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: process.env.LLM_MODEL || 'gpt-4o-mini',
-        temperature: 0.25,
-        response_format: { type: 'json_object' },
-        messages: [
-          { role: 'system', content: '你是严谨的 KET 教学内容生成器。只输出符合要求的 JSON，不得在答案揭晓前泄露答案。' },
-          { role: 'user', content: prompt },
-        ],
-      }),
-      signal: AbortSignal.timeout(55_000),
-    });
-    if (!upstream.ok) {
-      const detail = (await upstream.text()).slice(0, 500);
-      return NextResponse.json({ error: `LLM 请求失败 (${upstream.status})`, detail }, { status: 502 });
+    let lastError = '生成失败';
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const upstream = await fetch(`${base}/chat/completions`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model,
+          temperature: 0.2,
+          max_tokens: 6000,
+          response_format: { type: 'json_object' },
+          messages: [
+            { role: 'system', content: '你是严谨的 KET 教学内容生成器。必须输出单个合法 JSON 对象。options.A-D 和 script 都必须是字符串。' },
+            { role: 'user', content: attempt === 0 ? prompt : `${prompt}\n\n上一次输出未通过数据结构检查。请重新生成完整 JSON，尤其确保 options.A-D 是字符串、script 是字符串、cards 是四个对象组成的数组。` },
+          ],
+        }),
+        signal: AbortSignal.timeout(55_000),
+      });
+      if (!upstream.ok) {
+        const detail = (await upstream.text()).slice(0, 500);
+        return NextResponse.json({ error: `LLM 请求失败 (${upstream.status})`, detail }, { status: 502 });
+      }
+      const data = await upstream.json();
+      const choice = data.choices?.[0];
+      const raw = choice?.message?.content;
+      if (typeof raw !== 'string' || !raw.trim()) {
+        lastError = '模型返回内容为空，请重试；如果连续发生，请适当提高 max_tokens。';
+        continue;
+      }
+      if (choice?.finish_reason === 'length') {
+        lastError = '模型输出达到长度上限，JSON 可能被截断。请缩短题目解析或稍后重试。';
+        continue;
+      }
+      try {
+        const content = validateContent(raw);
+        if (new Set(content.cards.map(card => card.kind)).size !== 4) throw new Error('模型返回的四张知识卡类型重复或缺失。');
+        if (!input.answer && /(正确答案是|答案为\s*[ABCD]|(?:the\s+)?correct\s+answer\s+is\s*[ABCD]|the\s+answer\s+is\s*[ABCD])/i.test(`${content.script} ${content.answerReveal}`)) {
+          throw new Error('模型在未提供答案时擅自给出了答案，请人工补充答案后重试。');
+        }
+        return NextResponse.json({ content });
+      } catch (error) {
+        lastError = error instanceof Error ? error.message : '模型输出结构不符合要求';
+      }
     }
-    const data = await upstream.json();
-    const raw = data.choices?.[0]?.message?.content;
-    if (typeof raw !== 'string') throw new Error('模型没有返回有效内容');
-    const content = contentSchema.parse(JSON.parse(raw));
-    if (new Set(content.cards.map(card => card.kind)).size !== 4) throw new Error('模型返回的四张知识卡类型重复或缺失，请重试。');
-
-    // The server performs a final leakage sanity check; semantic accuracy still requires teacher review.
-    if (!input.answer && /(正确答案是|答案为\s*[ABCD]|(?:the\s+)?correct\s+answer\s+is\s*[ABCD]|the\s+answer\s+is\s*[ABCD])/i.test(`${content.script} ${content.answerReveal}`)) {
-      throw new Error('模型在未提供答案时擅自给出了答案，请重试或人工编辑。');
-    }
-    return NextResponse.json({ content });
+    return NextResponse.json({ error: `AI 输出格式连续两次未通过检查：${lastError}` }, { status: 422 });
   } catch (error) {
     const message = error instanceof Error ? error.message : '生成失败';
     return NextResponse.json({ error: message }, { status: 400 });
