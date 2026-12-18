@@ -4,7 +4,7 @@ export type Question = {
   source: string;
   rawText: string;
   stem: string;
-  options: { A: string; B: string; C: string; D: string };
+  options: { A: string; B: string; C: string };
   answer: string;
   explanation: string;
   questionType: string;
@@ -15,7 +15,7 @@ export type Question = {
 export type TeachingContent = {
   intro: string;
   explanation: string;
-  options: { A: string; B: string; C: string; D: string };
+  options: { A: string; B: string; C: string };
   answerReveal: string;
   cards: { kind: string; title: string; content: string }[];
   script: string;
