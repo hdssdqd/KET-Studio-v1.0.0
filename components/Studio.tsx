@@ -40,140 +40,139 @@ export default function Studio(){
     const canvas=document.createElement('canvas');canvas.width=1280;canvas.height=720;
     const ctx=canvas.getContext('2d');
     if(!ctx){setNotice('无法创建视频画布。');return;}
-    if(!('MediaRecorder'in window)||!canvas.captureStream){setNotice('当前浏览器不支持视频录制，请使用最新版 Chrome 或 Edge。');return;}
+    if(!('MediaRecorder'in window)||!canvas.captureStream){setNotice('请使用最新版 Chrome 或 Edge 生成视频。');return;}
     const mime=['video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm'].find(type=>MediaRecorder.isTypeSupported(type));
     if(!mime){setNotice('当前浏览器没有可用的视频编码格式。');return;}
 
-    type Segment={kind:'question'|'intro'|'explanation'|'option'|'answer'|'card';text:string;option?:'A'|'B'|'C'|'D';cardIndex?:number};
-    const segments:Segment[]=[
-      {kind:'question',text:'我们先读题目。'+q.stem+'。四个选项分别是：A，'+q.options.A+'；B，'+q.options.B+'；C，'+q.options.C+'；D，'+q.options.D+'。'},
-      {kind:'intro',text:q.teaching.intro},
-      {kind:'explanation',text:q.teaching.explanation}
+    const cleanText=(value:string)=>value.replace(/_{3,}/g,'空')
+      .replace(/^\s*(?:(?:第\s*)?\d+\s*[.、．)）]\s*)/,'')
+      .replace(/\s*[（(]\s*\d+(?:\.\d+)?\s*(?:分|分数|points?|marks?)\s*[）)]/ig,'')
+      .replace(/\s+\d+(?:\.\d+)?\s*(?:分|points?|marks?)\s*$/ig,'')
+      .replace(/[ \t]+/g,' ').trim();
+    const compactSpeech=(value:string,maxChars:number)=>{
+      const clean=cleanText(value).replace(/\s+/g,' ').trim();
+      const sentences=clean.split(/(?<=[。！？.!?])\s*/).filter(Boolean);
+      let result=sentences[0]||clean;
+      if(result.length>maxChars){const cut=result.slice(0,maxChars);const boundary=Math.max(cut.lastIndexOf('，'),cut.lastIndexOf('；'),cut.lastIndexOf('、'));result=(boundary>Math.floor(maxChars*.55)?cut.slice(0,boundary):cut).replace(/[，、；：\s]+$/,'')+'。';}
+      return result;
+    };
+    const spokenStem=cleanText(q.stem);
+    const cards=[
+      {title:'考点',card:q.teaching.cards.find(card=>/考点/.test(card.kind+' '+card.title))},
+      {title:'易错点',card:q.teaching.cards.find(card=>/易错/.test(card.kind+' '+card.title))},
+      {title:'记忆点',card:q.teaching.cards.find(card=>/记忆/.test(card.kind+' '+card.title))}
+    ].filter(item=>item.card);
+    const segments:{kind:'question'|'option'|'answer'|'card';text:string;option?:'A'|'B'|'C'|'D';cardIndex?:number}[]=[
+      {kind:'question',text:'我们先读题。'+spokenStem+'。选项是：A，'+cleanText(q.options.A)+'；B，'+cleanText(q.options.B)+'；C，'+cleanText(q.options.C)+'；D，'+cleanText(q.options.D)+'。'}
     ];
-    (['A','B','C','D'] as const).forEach(key=>segments.push({kind:'option',option:key,text:'我们来看'+key+'选项。'+q.options[key]+'。'+q.teaching!.options[key]}));
-    segments.push({kind:'answer',text:'四个选项分析完了。正确答案是'+(q.answer||'请以教师确认的答案为准')+'。'+q.teaching.answerReveal});
-    q.teaching.cards.forEach((card,index)=>segments.push({kind:'card',cardIndex:index,text:'接下来是'+card.title+'。'+card.content}));
+    (['A','B','C','D'] as const).forEach(key=>segments.push({kind:'option',option:key,text:key+'选项。'+compactSpeech(q.teaching!.options[key],34)}));
+    segments.push({kind:'answer',text:q.answer?'所以正确答案是'+q.answer+'。'+compactSpeech(q.teaching.answerReveal,35):'请老师根据课堂答案核对本题。'});
+    cards.forEach((item,index)=>segments.push({kind:'card',cardIndex:index,text:item.title+'。'+compactSpeech(item.card!.content,38)}));
 
-    const roundedRect=(x:number,y:number,w:number,h:number,r:number,fill:string,stroke?:string)=>{
-      ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fillStyle=fill;ctx.fill();
-      if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=2;ctx.stroke();}
+    const rounded=(x:number,y:number,w:number,h:number,r:number,fill:string,stroke?:string)=>{
+      ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=2;ctx.stroke();}
     };
-    const wrap=(value:string,font:string,maxWidth:number,maxLines=5)=>{
-      ctx.font=font;const rows:string[]=[];let line='';
-      for(const char of value){if(char==='\n'){if(line)rows.push(line);line='';continue;}
-        if(line&&ctx.measureText(line+char).width>maxWidth){rows.push(line);line=char;}else line+=char;}
-      if(line)rows.push(line);
-      if(rows.length>maxLines){const visible=rows.slice(0,maxLines);visible[maxLines-1]=visible[maxLines-1].replace(/[，。；：、\s]*$/,'')+'…';return visible;}
-      return rows;
+    const palette={orange:'#E98B45',orangeDark:'#A94F20',ink:'#3B3028'};
+    const drawBackground=()=>{
+      const gradient=ctx.createLinearGradient(0,0,1280,720);gradient.addColorStop(0,'#FFF7EF');gradient.addColorStop(.55,'#FFFCF8');gradient.addColorStop(1,'#FBE9D9');
+      ctx.fillStyle=gradient;ctx.fillRect(0,0,1280,720);
+      ctx.globalAlpha=.55;ctx.fillStyle='#F6D4B6';ctx.beginPath();ctx.arc(1160,90,190,0,Math.PI*2);ctx.fill();ctx.fillStyle='#FCE4CF';ctx.beginPath();ctx.arc(90,690,170,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1;
+      ctx.fillStyle='#EAC7AA';ctx.globalAlpha=.35;for(let x=28;x<1280;x+=32)for(let y=24;y<720;y+=32){ctx.beginPath();ctx.arc(x,y,1.3,0,Math.PI*2);ctx.fill();}ctx.globalAlpha=1;
     };
-    const drawLines=(value:string,x:number,y:number,width:number,font:string,color:string,lineHeight:number,maxLines=5)=>{
-      const rows=wrap(value,font,width,maxLines);ctx.font=font;ctx.fillStyle=color;
-      rows.forEach((row,index)=>ctx.fillText(row,x,y+index*lineHeight));
+    const drawHeader=(stage:string,title:string)=>{
+      drawBackground();rounded(62,38,194,46,16,palette.orange);
+      ctx.fillStyle='#FFFFFF';ctx.font='bold 21px "Microsoft YaHei","PingFang SC",sans-serif';ctx.fillText('KET 随堂练',84,68);
+      ctx.fillStyle=palette.orangeDark;ctx.font='bold 17px Arial,sans-serif';ctx.fillText(stage,1000,68);
+      ctx.fillStyle=palette.ink;ctx.font='bold 37px "Microsoft YaHei","PingFang SC",sans-serif';ctx.fillText(title,68,145);
+      ctx.fillStyle='#DDBA9E';ctx.fillRect(68,170,1144,2);
+      ctx.fillStyle='#A98E79';ctx.font='15px Arial,sans-serif';ctx.fillText('KET STUDIO  ·  LEARN WITH CONFIDENCE',790,687);
     };
-    const drawBase=(heading:string)=>{
-      ctx.fillStyle='#FFFFFF';ctx.fillRect(0,0,1280,720);
-      roundedRect(72,42,188,48,18,'#3468E8');
-      ctx.fillStyle='#FFFFFF';ctx.font='bold 22px "Microsoft YaHei","PingFang SC",sans-serif';ctx.fillText('KET 随堂练',94,74);
-      ctx.fillStyle='#1F2329';ctx.font='bold 34px "Microsoft YaHei","PingFang SC",sans-serif';ctx.fillText(heading,72,145);
-      ctx.fillStyle='#E8EDF5';ctx.fillRect(72,170,1136,2);
-      ctx.fillStyle='#6B7280';ctx.font='16px Arial,"Microsoft YaHei",sans-serif';ctx.fillText('KET Studio',1090,686);
+    const tokensFor=(value:string)=>value.match(/时态|主谓一致|固定搭配|介词|冠词|比较级|最高级|过去式|现在完成时|一般过去时|一般现在时|情态动词|不定式|动名词|从句|连词|词性|语境|搭配|答案|动词|名词|形容词|副词|单数|复数|过去分词|现在分词|\b[A-Za-z][A-Za-z'-]*\b|./gu)||[value];
+    const isKey=(token:string)=>/时态|主谓一致|固定搭配|介词|冠词|比较级|最高级|过去式|现在完成时|一般过去时|一般现在时|情态动词|不定式|动名词|从句|连词|词性|语境|搭配|答案|动词|名词|形容词|副词|单数|复数|过去分词|现在分词|^[A-Za-z]/u.test(token);
+    const drawRich=(value:string,x:number,y:number,width:number,maxLines:number,lineHeight:number,baseSize=25)=>{
+      const tokens=tokensFor(value),lines:string[][]=[[]];let used=0;
+      for(const token of tokens){const key=isKey(token);ctx.font=(key?'bold ':'')+(key?baseSize+5:baseSize)+'px "Microsoft YaHei","PingFang SC",Arial,sans-serif';const w=ctx.measureText(token).width;if(used+w>width&&lines[lines.length-1].length){lines.push([]);used=0;}lines[lines.length-1].push(token);used+=w;}
+      lines.slice(0,maxLines).forEach((line,row)=>{let cursor=x;line.forEach(token=>{const key=isKey(token);ctx.font=(key?'bold ':'')+(key?baseSize+5:baseSize)+'px "Microsoft YaHei","PingFang SC",Arial,sans-serif';ctx.fillStyle=key?palette.orangeDark:palette.ink;ctx.fillText(token,cursor,y+row*lineHeight);cursor+=ctx.measureText(token).width;});});
+      return lines.length<=maxLines;
     };
-    const drawQuestion=(compact=false)=>{
-      drawLines(q.stem,82,compact?214:225,1110,compact?'bold 25px "Microsoft YaHei","PingFang SC",sans-serif':'bold 30px "Microsoft YaHei","PingFang SC",sans-serif','#1F2329',compact?34:42,compact?2:3);
+    const fitRich=(value:string,x:number,y:number,width:number,maxLines:number,lineHeight:number)=>{
+      for(const size of [26,24,22,20]){
+        const tokens=tokensFor(value);let lines=1,used=0,overflow=false;
+        for(const token of tokens){const key=isKey(token);ctx.font=(key?'bold ':'')+(key?size+4:size)+'px "Microsoft YaHei","PingFang SC",Arial,sans-serif';const w=ctx.measureText(token).width;if(used+w>width&&used>0){lines++;used=0;}used+=w;if(lines>maxLines){overflow=true;break;}}
+        if(!overflow){drawRich(value,x,y,width,maxLines,lineHeight,size);return;}
+      }
+      drawRich(value.slice(0,Math.max(20,Math.floor(width/22)*maxLines-2))+'…',x,y,width,maxLines,lineHeight,20);
     };
-    const drawOptions=(active?:'A'|'B'|'C'|'D',revealed=false,compact=false)=>{
-      const top=compact?300:365,cardH=compact?88:126,cardW=550;
-      (['A','B','C','D'] as const).forEach((key,index)=>{
-        const x=72+(index%2)*574,y=top+Math.floor(index/2)*(cardH+16);
-        const isActive=active===key,isCorrect=revealed&&q.answer===key,isWrong=revealed&&q.answer!==key;
-        roundedRect(x,y,cardW,cardH,14,isCorrect?'#E8F7EE':isWrong?'#F3F4F6':isActive?'#EEF3FF':'#FFFFFF',isCorrect?'#1E8E4E':isActive?'#3468E8':'#D8DEE8');
-        ctx.fillStyle=isCorrect?'#1E8E4E':isWrong?'#9CA3AF':isActive?'#3468E8':'#1F2329';
-        ctx.font='bold 25px Arial,"Microsoft YaHei",sans-serif';ctx.fillText(key+'.',x+20,y+35);
-        drawLines(q.options[key],x+66,y+34,cardW-88,'23px "Microsoft YaHei","PingFang SC",sans-serif',isWrong?'#9CA3AF':'#1F2329',30,compact?2:3);
-      });
+    const optionCard=(key:'A'|'B'|'C'|'D',x:number,y:number,w:number,h:number,active=false)=>{
+      rounded(x,y,w,h,18,active?'#FFF0E2':'#FFFFFF',active?palette.orange:'#EADFD5');
+      rounded(x+16,y+13,48,42,13,active?palette.orange:'#F7E9DC');
+      ctx.fillStyle=active?'#FFFFFF':palette.orangeDark;ctx.font='bold 23px Arial,sans-serif';ctx.fillText(key,x+32,y+42);
+      fitRich(cleanText(q.options[key]),x+82,y+42,w-106,2,30,22);
     };
-    const draw=(segment:Segment)=>{
-      const heading=segment.kind==='question'?'读题':segment.kind==='intro'?'本题考点':segment.kind==='explanation'?'核心讲解':segment.kind==='option'?'选项 '+segment.option+' 辨析':segment.kind==='answer'?'答案揭晓':q.teaching!.cards[segment.cardIndex||0].title;
-      drawBase(heading);
-      if(segment.kind==='question'){drawQuestion(false);drawOptions();}
-      else if(segment.kind==='intro'||segment.kind==='explanation'){
-        drawQuestion(true);drawOptions(undefined,false,true);roundedRect(72,500,1136,132,16,'#F5F8FF','#DCE6FA');
-        drawLines(segment.text,100,542,1080,'bold 25px "Microsoft YaHei","PingFang SC",sans-serif','#1F2329',36,3);
+    const draw=(segment:typeof segments[number])=>{
+      if(segment.kind==='question'){
+        drawHeader('01  /  READ','先读题目');rounded(68,200,1144,420,28,'#FFFFFF','#F0DDCB');
+        rounded(94,225,112,34,11,'#FFF0E2');ctx.fillStyle=palette.orangeDark;ctx.font='bold 16px "Microsoft YaHei",sans-serif';ctx.fillText('QUESTION',111,248);
+        fitRich(spokenStem,102,318,1055,3,48,26);
+        ['A','B','C','D'].forEach((key,index)=>optionCard(key as 'A'|'B'|'C'|'D',102+(index%2)*535,445+Math.floor(index/2)*82,510,68));
       }else if(segment.kind==='option'){
-        drawQuestion(true);drawOptions(segment.option,false,true);roundedRect(72,500,1136,132,16,'#F5F8FF','#3468E8');
-        drawLines(q.teaching!.options[segment.option!],100,542,1080,'bold 25px "Microsoft YaHei","PingFang SC",sans-serif','#1F2329',36,3);
+        drawHeader('02  /  THINK','逐项分析');rounded(68,200,1144,420,28,'#FFFFFF','#F0DDCB');
+        rounded(96,225,1088,66,18,'#FFF5EC');ctx.fillStyle=palette.orangeDark;ctx.font='bold 23px "Microsoft YaHei",sans-serif';ctx.fillText('看清选项，再判断理由',122,266);
+        ['A','B','C','D'].forEach((key,index)=>optionCard(key as 'A'|'B'|'C'|'D',102+(index%2)*535,322+Math.floor(index/2)*116,510,94,key===segment.option));
+        rounded(102,560,1080,48,14,'#FCE8D7');ctx.fillStyle=palette.orangeDark;ctx.font='bold 20px "Microsoft YaHei",sans-serif';ctx.fillText('重点辨析',124,591);
+        fitRich(q.teaching!.options[segment.option!],250,591,900,1,28,22);
       }else if(segment.kind==='answer'){
-        drawQuestion(true);drawOptions(undefined,true,true);roundedRect(72,500,1136,132,16,'#E8F7EE','#1E8E4E');
-        drawLines(q.teaching!.answerReveal,100,542,1080,'bold 25px "Microsoft YaHei","PingFang SC",sans-serif','#1F2329',36,3);
+        drawHeader('03  /  ANSWER','答案揭晓');rounded(68,200,1144,420,28,'#FFFFFF','#F0DDCB');
+        rounded(110,250,1060,120,24,'#EAF4EA','#CDE3D0');ctx.fillStyle='#34764A';ctx.font='bold 25px "Microsoft YaHei",sans-serif';ctx.fillText('正确答案',148,298);
+        ctx.fillStyle='#245B37';ctx.font='bold 58px Arial,sans-serif';ctx.fillText(q.answer||'—',150,355);
+        fitRich(q.teaching!.answerReveal,150,450,970,3,42,25);
       }else{
-        drawLines(q.stem,82,210,1110,'bold 24px "Microsoft YaHei","PingFang SC",sans-serif','#1F2329',32,2);
-        q.teaching!.cards.forEach((card,index)=>{
-          if(index>(segment.cardIndex??0))return;
-          const x=72+(index%2)*576,y=285+Math.floor(index/2)*170,active=index===segment.cardIndex;
-          roundedRect(x,y,552,150,14,active?'#EEF3FF':'#F8FAFC',active?'#3468E8':'#D9E0EA');
-          roundedRect(x+18,y+15,112,30,9,'#3468E8');
-          ctx.fillStyle='#FFFFFF';ctx.font='bold 17px "Microsoft YaHei",sans-serif';ctx.fillText(card.title,x+31,y+37);
-          drawLines(card.content,x+20,y+70,510,'23px "Microsoft YaHei","PingFang SC",sans-serif',active?'#1F2329':'#6B7280',31,2);
-        });
+        const item=cards[segment.cardIndex||0];drawHeader('04  /  KEY POINTS',item?.title||'知识小结');
+        rounded(68,200,1144,420,28,'#FFFFFF','#F0DDCB');rounded(108,240,1064,340,26,'#FFF5EC','#F0D5BD');
+        rounded(145,278,126,40,12,palette.orange);ctx.fillStyle='#FFFFFF';ctx.font='bold 18px "Microsoft YaHei",sans-serif';ctx.fillText(String((segment.cardIndex||0)+1).padStart(2,'0')+' / 03',166,305);
+        ctx.fillStyle=palette.ink;ctx.font='bold 36px "Microsoft YaHei","PingFang SC",sans-serif';ctx.fillText(item?.title||'知识点',145,385);
+        fitRich(item?.card?.content||segment.text,150,455,960,3,48,28);rounded(145,540,220,5,3,palette.orange);
       }
     };
 
     let audioContext:AudioContext|undefined;let audioSource:AudioBufferSourceNode|undefined;
     try{
-      audioContext=new AudioContext();await audioContext.resume();
-      const decoded:AudioBuffer[]=[];
+      audioContext=new AudioContext();await audioContext.resume();const decoded:AudioBuffer[]=[];
       for(let i=0;i<segments.length;i++){
-        setNotice('正在生成第 '+(i+1)+'/'+segments.length+' 段配音…视频会按讲解顺序逐段显示。');
+        setNotice('正在生成 '+(i+1)+'/'+segments.length+' 段课堂配音…目标时长 1 分钟以内。');
         const response=await fetch('/api/tts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:segments[i].text})});
         if(!response.ok){const data=await response.json().catch(()=>({}));throw new Error(data.error||'第 '+(i+1)+' 段配音失败');}
-        const bytes=await response.arrayBuffer();if(!bytes.byteLength)throw new Error('第 '+(i+1)+' 段配音为空');
-        decoded.push(await audioContext.decodeAudioData(bytes));
+        const bytes=await response.arrayBuffer();if(!bytes.byteLength)throw new Error('第 '+(i+1)+' 段配音为空');decoded.push(await audioContext.decodeAudioData(bytes));
       }
-      const sampleRate=audioContext.sampleRate,channels=Math.max(...decoded.map(buffer=>buffer.numberOfChannels)),gapSeconds=0.4;
+      const sampleRate=audioContext.sampleRate,channels=Math.max(...decoded.map(buffer=>buffer.numberOfChannels)),gapSeconds=.22;
       const totalLength=decoded.reduce((sum,buffer)=>sum+buffer.length,0)+Math.ceil(gapSeconds*sampleRate)*(decoded.length-1);
       const audioBuffer=audioContext.createBuffer(channels,totalLength,sampleRate),starts:number[]=[];let offset=0;
-      decoded.forEach(buffer=>{
-        starts.push(offset/sampleRate);
-        for(let channel=0;channel<channels;channel++)audioBuffer.getChannelData(channel).set(buffer.getChannelData(Math.min(channel,buffer.numberOfChannels-1)),offset);
-        offset+=buffer.length+Math.ceil(gapSeconds*sampleRate);
-      });
+      decoded.forEach(buffer=>{starts.push(offset/sampleRate);for(let channel=0;channel<channels;channel++)audioBuffer.getChannelData(channel).set(buffer.getChannelData(Math.min(channel,buffer.numberOfChannels-1)),offset);offset+=buffer.length+Math.ceil(gapSeconds*sampleRate);});
+      if(audioBuffer.duration>60)throw new Error('题干和选项较长，按正常语速会超过 1 分钟。请精简题干或选项解析后再生成，避免强行加速。');
       const durations=decoded.map(buffer=>buffer.duration),stream=canvas.captureStream(25),destination=audioContext.createMediaStreamDestination();
-      audioSource=audioContext.createBufferSource();audioSource.buffer=audioBuffer;audioSource.connect(destination);
-      destination.stream.getAudioTracks().forEach(track=>stream.addTrack(track));
+      audioSource=audioContext.createBufferSource();audioSource.buffer=audioBuffer;audioSource.connect(destination);destination.stream.getAudioTracks().forEach(track=>stream.addTrack(track));
       if(!destination.stream.getAudioTracks().some(track=>track.readyState==='live'))throw new Error('无法创建视频配音音轨');
-      let recorder:MediaRecorder;
-      try{recorder=new MediaRecorder(stream,{mimeType:mime});}
-      catch{stream.getTracks().forEach(track=>track.stop());throw new Error('浏览器无法创建视频编码器，请更新 Chrome/Edge。');}
+      let recorder:MediaRecorder;try{recorder=new MediaRecorder(stream,{mimeType:mime});}catch{stream.getTracks().forEach(track=>track.stop());throw new Error('浏览器无法创建视频编码器，请更新 Chrome/Edge。');}
       const chunks:BlobPart[]=[];recorder.ondataavailable=event=>{if(event.data.size)chunks.push(event.data);};
       recorder.onstop=async()=>{
-        const webmBlob=new Blob(chunks,{type:mime});stream.getTracks().forEach(track=>track.stop());audioSource?.disconnect();
-        if(audioContext)await audioContext.close().catch(()=>{});
-        if(videoFormat==='webm'){downloadBlob(webmBlob,'KET-'+q.id.slice(0,6)+'.webm');setNotice('WebM 视频已生成。请试听并检查画面与配音。');return;}
-        setNotice('正在将视频转换为 MP4（H.264），首次使用需要下载转码组件，请保持页面打开…');
+        const webmBlob=new Blob(chunks,{type:mime});stream.getTracks().forEach(track=>track.stop());audioSource?.disconnect();if(audioContext)await audioContext.close().catch(()=>{});
+        if(videoFormat==='webm'){downloadBlob(webmBlob,'KET-'+q.id.slice(0,6)+'.webm');setNotice('视频已生成。请检查画面、配音与时长。');return;}
+        setNotice('正在将视频转换为 MP4（H.264），请保持页面打开…');
         try{
           const [{FFmpeg},{toBlobURL}]=await Promise.all([import('@ffmpeg/ffmpeg'),import('@ffmpeg/util')]),ffmpeg=new FFmpeg(),baseURL='https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd';
           await ffmpeg.load({coreURL:await toBlobURL(baseURL+'/ffmpeg-core.js','text/javascript'),wasmURL:await toBlobURL(baseURL+'/ffmpeg-core.wasm','application/wasm')});
           await ffmpeg.writeFile('input.webm',new Uint8Array(await webmBlob.arrayBuffer()));
           await ffmpeg.exec(['-i','input.webm','-c:v','libx264','-preset','ultrafast','-crf','23','-pix_fmt','yuv420p','-c:a','aac','-b:a','128k','-movflags','+faststart','output.mp4']);
-          const output=await ffmpeg.readFile('output.mp4');if(typeof output==='string'||!output.length)throw new Error('转码没有生成有效 MP4 文件');
-          downloadBlob(new Blob([output as BlobPart],{type:'video/mp4'}),'KET-'+q.id.slice(0,6)+'.mp4');
-          await ffmpeg.deleteFile('input.webm').catch(()=>{});await ffmpeg.deleteFile('output.mp4').catch(()=>{});ffmpeg.terminate();
-          setNotice('MP4 视频已生成（H.264）。建议使用 Windows 播放器检查画面和声音。');
-        }catch(error){setNotice('MP4 转码失败，没有下载错误格式的文件。原因：'+(error instanceof Error?error.message:'未知错误'));}
+          const output=await ffmpeg.readFile('output.mp4');if(typeof output==='string'||!output.length)throw new Error('没有生成有效 MP4 文件');
+          downloadBlob(new Blob([output as BlobPart],{type:'video/mp4'}),'KET-'+q.id.slice(0,6)+'.mp4');await ffmpeg.deleteFile('input.webm').catch(()=>{});await ffmpeg.deleteFile('output.mp4').catch(()=>{});ffmpeg.terminate();
+          setNotice('MP4 视频已生成。建议用 Windows 播放器检查。');
+        }catch(error){setNotice('MP4 转码失败：'+(error instanceof Error?error.message:'未知错误'));}
       };
-      setNotice('配音已按正常课堂语速逐段生成，正在录制同步画面…请保持页面打开。');
-      recorder.start(500);draw(segments[0]);audioSource.start(0);
-      const started=performance.now(),totalSeconds=audioBuffer.duration;
-      while(performance.now()-started<totalSeconds*1000){
-        const elapsed=(performance.now()-started)/1000;let activeIndex=starts.length-1;
-        for(let i=0;i<starts.length;i++){if(elapsed<starts[i]+durations[i]+gapSeconds){activeIndex=i;break;}}
-        draw(segments[activeIndex]);await new Promise(resolve=>setTimeout(resolve,80));
-      }
+      setNotice('配音采用正常朗读语速，正在录制同步画面…请保持页面打开。');recorder.start(500);draw(segments[0]);audioSource.start(0);
+      const started=performance.now();
+      while(performance.now()-started<audioBuffer.duration*1000){const elapsed=(performance.now()-started)/1000;let activeIndex=starts.length-1;for(let i=0;i<starts.length;i++){if(elapsed<starts[i]+durations[i]+gapSeconds){activeIndex=i;break;}}draw(segments[activeIndex]);await new Promise(resolve=>setTimeout(resolve,80));}
       if(recorder.state!=='inactive')recorder.stop();
-    }catch(error){
-      if(audioSource)audioSource.disconnect();if(audioContext)await audioContext.close().catch(()=>{});
-      setNotice('视频生成失败：'+(error instanceof Error?error.message:'未知错误')+'。请稍后重试。');
-    }
+    }catch(error){if(audioSource)audioSource.disconnect();if(audioContext)await audioContext.close().catch(()=>{});setNotice('视频生成失败：'+(error instanceof Error?error.message:'未知错误')+'。请稍后重试。');}
   };
   const visible=questions.filter(q=>filter==='all'||(filter==='ready'?q.status==='ready':filter==='failed'?q.status==='failed':q.status!=='ready'));
   return <main className="shell"><aside className="sidebar"><div className="brand"><div className="brand-mark">K</div><div><b>KET Studio</b><small>TEACHING WORKSPACE</small></div></div><div className="side-label">工作空间</div><button className="nav active">▦　制作工作台</button><button className="nav" onClick={()=>setTab('tasks')}>◷　任务队列 <span>{counts.queued}</span></button><div className="side-bottom"><div className="help-card"><b>制作小贴士</b><p>先校对题目和答案，再生成教学内容，能显著降低 AI 讲解错误。</p></div><small> KET Studio v1.0 · Preview</small></div></aside>
