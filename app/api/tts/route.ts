@@ -23,6 +23,7 @@ export async function POST(req: Request) {
       voice,
       lang,
       outputFormat: 'audio-24khz-48kbitrate-mono-mp3',
+      rate: '+0%',
       timeout: 55_000,
     });
 

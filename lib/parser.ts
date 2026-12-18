@@ -48,7 +48,7 @@ export function parseQuestion(block: string, source = '粘贴文本'): Question 
   }
 
   // Answer labels may be 【答案】A, 答案：A, Answer: A, etc.
-  const answerLabel = /(?:【\s*(?:正确答案|参考答案|答案|answer)\s*】|\b(?:正确答案|参考答案|答案|correct\s*answer|answer)\s*(?:is|为|是|[:：])?)\s*[:：]?\s*\(?([ABCD])\)?\b/i;
+  const answerLabel = /(?:【\s*(?:正确答案|参考答案|答案|answer)\s*】|\b(?:正确答案|参考答案|答案|correct\s*answer|answer)\s*(?:is|为|是|[:：])?)\s*[:：]?\s*\(?([ABC])\)?\b/i;
   const answerMatch = answerLabel.exec(working);
   const answer = answerMatch?.[1]?.toUpperCase() ?? '';
   if (answerMatch) {
@@ -59,7 +59,7 @@ export function parseQuestion(block: string, source = '粘贴文本'): Question 
 
   // Find option markers across both separate lines and compact inline text:
   // A. xxx B. yyy C. zzz / A、xxx B、yyy / (A) xxx.
-  const optionMarker = /(?:^|[\s\n])(?:\(([A-D])\)|([A-D])\s*[.)、．:：])\s*/gim;
+  const optionMarker = /(?:^|[\s\n])(?:\(([A-C])\)|([A-C])\s*[.)、．:：])\s*/gim;
   const markers: { index: number; end: number; key: string }[] = [];
   let match: RegExpExecArray | null;
   while ((match = optionMarker.exec(working)) !== null) {
@@ -68,7 +68,7 @@ export function parseQuestion(block: string, source = '粘贴文本'): Question 
     markers.push({ index: markerTextStart, end: optionMarker.lastIndex, key });
   }
 
-  const options: Question['options'] = { A: '', B: '', C: '', D: '' };
+  const options: Question['options'] = { A: '', B: '', C: '' };
   let stem = working;
   if (markers.length) {
     stem = working.slice(0, markers[0].index).trim();
@@ -100,7 +100,7 @@ export function parseQuestion(block: string, source = '粘贴文本'): Question 
     options,
     answer,
     explanation: explanation.replace(/^[\s:：—-]+/, '').replace(/[\s\n]+/g, ' ').trim(),
-    questionType: optionCount >= 2 ? '四选一' : '待确认',
+    questionType: optionCount >= 2 ? '三选一' : '待确认',
     status: 'draft',
   };
 }
