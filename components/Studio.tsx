@@ -107,7 +107,7 @@ export default function Studio(){
       rounded(x,y,w,h,18,active?'#FFF0E2':'#FFFFFF',active?palette.orange:'#EADFD5');
       rounded(x+16,y+13,48,42,13,active?palette.orange:'#F7E9DC');
       ctx.fillStyle=active?'#FFFFFF':palette.orangeDark;ctx.font='bold 23px Arial,sans-serif';ctx.fillText(key,x+32,y+42);
-      fitRich(cleanText(q.options[key]),x+82,y+42,w-106,2,30,22);
+      fitRich(cleanText(q.options[key]),x+82,y+42,w-106,2,30);
     };
     const draw=(segment:typeof segments[number])=>{
       if(segment.kind==='question'){
