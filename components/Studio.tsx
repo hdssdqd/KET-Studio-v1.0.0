@@ -43,103 +43,137 @@ export default function Studio(){
     if(!('MediaRecorder'in window)||!canvas.captureStream){setNotice('当前浏览器不支持视频录制，请使用最新版 Chrome 或 Edge。');return;}
     const mime=['video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm'].find(type=>MediaRecorder.isTypeSupported(type));
     if(!mime){setNotice('当前浏览器没有可用的视频编码格式。');return;}
-    const slides=[{title:'题目',body:`${q.stem}\n\nA. ${q.options.A}\nB. ${q.options.B}\nC. ${q.options.C}\nD. ${q.options.D}`},{title:'考点导入',body:q.teaching.intro},{title:'核心讲解',body:q.teaching.explanation},...(['A','B','C','D'] as const).map(key=>({title:`选项 ${key} 辨析`,body:q.teaching!.options[key]})),{title:'答案揭晓',body:`${q.answer?`正确答案：${q.answer}\n`:''}${q.teaching.answerReveal}`},...q.teaching.cards.map(card=>({title:card.title,body:card.content}))];
-    const pages=slides.flatMap(slide=>{ctx.font='30px Arial';const lines:string[]=[];let line='';for(const char of slide.body){if(ctx.measureText(line+char).width>1080){lines.push(line);line=char;}else line+=char;}if(line)lines.push(line);const chunks:string[]=[];for(let i=0;i<Math.max(1,lines.length);i+=7)chunks.push(lines.slice(i,i+7).join('\n'));return chunks.map((body,index)=>({title:index?`${slide.title}（续）`:slide.title,body}));});
-    let hasAudio=false;let audioDuration=0;
-    let audioContext:AudioContext|undefined;
-    let audioSource:AudioBufferSourceNode|undefined;
-    let audioBuffer:AudioBuffer|undefined;
-    try{
-      setNotice('正在自动生成配音，请稍候…');
-      // Resume the context directly from the user's Generate Video gesture.
-      audioContext=new AudioContext();
-      await audioContext.resume();
-      const ttsResponse=await fetch('/api/tts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:q.teaching.videoScript||q.teaching.script})});
-      if(!ttsResponse.ok){
-        const data=await ttsResponse.json().catch(()=>({}));
-        throw new Error(data.error||'配音服务暂时不可用');
-      }
-      const audioData=await ttsResponse.arrayBuffer();
-      if(!audioData.byteLength)throw new Error('配音服务返回了空音频');
-      audioBuffer=await audioContext.decodeAudioData(audioData);
-      if(!Number.isFinite(audioBuffer.duration)||audioBuffer.duration<=0)throw new Error('配音音频无法解码或时长无效');
-      audioDuration=audioBuffer.duration;
-    }catch(error){
-      if(audioContext)await audioContext.close().catch(()=>{});
-      setNotice(`自动生成配音失败，视频未开始录制：${error instanceof Error?error.message:'未知错误'}。请稍后重试。`);
-      return;
-    }
-    const stream=canvas.captureStream(25);
-    if(audioContext&&audioBuffer){
-      const destination=audioContext.createMediaStreamDestination();
-      audioSource=audioContext.createBufferSource();
-      audioSource.buffer=audioBuffer;
-      audioSource.connect(destination);
-      const tracks=destination.stream.getAudioTracks();
-      tracks.forEach(track=>stream.addTrack(track));
-      hasAudio=tracks.some(track=>track.readyState==='live');
-      if(!hasAudio){
-        stream.getTracks().forEach(track=>track.stop());
-        audioSource.disconnect();
-        await audioContext.close().catch(()=>{});
-        setNotice('无法创建视频配音音轨，视频未开始录制。请使用最新版 Chrome 或 Edge 重试。');
-        return;
-      }
-    }
-    let recorder:MediaRecorder;try{recorder=new MediaRecorder(stream,{mimeType:mime});}catch{stream.getTracks().forEach(track=>track.stop());setNotice('浏览器无法创建视频编码器，请更新 Chrome/Edge 或改用支持的 WebM 格式。');return;}const chunks:BlobPart[]=[];
-    recorder.ondataavailable=event=>{if(event.data.size)chunks.push(event.data);};
-    recorder.onstop=async()=>{
-      const webmBlob=new Blob(chunks,{type:mime});
-      stream.getTracks().forEach(track=>track.stop());
-      audioSource?.disconnect();
-      if(audioContext)await audioContext.close().catch(()=>{});
-      if(videoFormat==='webm'){
-        downloadBlob(webmBlob,`KET-${q.id.slice(0,6)}.webm`);
-        setNotice('WebM 视频已生成。建议检查成片画面与配音完整性。');
-        return;
-      }
-      setNotice('正在将视频转换为 MP4（H.264），首次使用需要下载转码组件，请保持页面打开…');
-      try{
-        const [{FFmpeg},{toBlobURL}]=await Promise.all([import('@ffmpeg/ffmpeg'),import('@ffmpeg/util')]);
-        const ffmpeg=new FFmpeg();
-        const baseURL='https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd';
-        await ffmpeg.load({
-          coreURL:await toBlobURL(`${baseURL}/ffmpeg-core.js`,'text/javascript'),
-          wasmURL:await toBlobURL(`${baseURL}/ffmpeg-core.wasm`,'application/wasm')
+
+    type Segment={kind:'question'|'intro'|'explanation'|'option'|'answer'|'card';text:string;option?:'A'|'B'|'C'|'D';cardIndex?:number};
+    const segments:Segment[]=[
+      {kind:'question',text:'我们先读题目。'+q.stem+'。四个选项分别是：A，'+q.options.A+'；B，'+q.options.B+'；C，'+q.options.C+'；D，'+q.options.D+'。'},
+      {kind:'intro',text:q.teaching.intro},
+      {kind:'explanation',text:q.teaching.explanation}
+    ];
+    (['A','B','C','D'] as const).forEach(key=>segments.push({kind:'option',option:key,text:'我们来看'+key+'选项。'+q.options[key]+'。'+q.teaching!.options[key]}));
+    segments.push({kind:'answer',text:'四个选项分析完了。正确答案是'+(q.answer||'请以教师确认的答案为准')+'。'+q.teaching.answerReveal});
+    q.teaching.cards.forEach((card,index)=>segments.push({kind:'card',cardIndex:index,text:'接下来是'+card.title+'。'+card.content}));
+
+    const roundedRect=(x:number,y:number,w:number,h:number,r:number,fill:string,stroke?:string)=>{
+      ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fillStyle=fill;ctx.fill();
+      if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=2;ctx.stroke();}
+    };
+    const wrap=(value:string,font:string,maxWidth:number,maxLines=5)=>{
+      ctx.font=font;const rows:string[]=[];let line='';
+      for(const char of value){if(char==='\n'){if(line)rows.push(line);line='';continue;}
+        if(line&&ctx.measureText(line+char).width>maxWidth){rows.push(line);line=char;}else line+=char;}
+      if(line)rows.push(line);
+      if(rows.length>maxLines){const visible=rows.slice(0,maxLines);visible[maxLines-1]=visible[maxLines-1].replace(/[，。；：、\s]*$/,'')+'…';return visible;}
+      return rows;
+    };
+    const drawLines=(value:string,x:number,y:number,width:number,font:string,color:string,lineHeight:number,maxLines=5)=>{
+      const rows=wrap(value,font,width,maxLines);ctx.font=font;ctx.fillStyle=color;
+      rows.forEach((row,index)=>ctx.fillText(row,x,y+index*lineHeight));
+    };
+    const drawBase=(heading:string)=>{
+      ctx.fillStyle='#FFFFFF';ctx.fillRect(0,0,1280,720);
+      roundedRect(72,42,188,48,18,'#3468E8');
+      ctx.fillStyle='#FFFFFF';ctx.font='bold 22px "Microsoft YaHei","PingFang SC",sans-serif';ctx.fillText('KET 随堂练',94,74);
+      ctx.fillStyle='#1F2329';ctx.font='bold 34px "Microsoft YaHei","PingFang SC",sans-serif';ctx.fillText(heading,72,145);
+      ctx.fillStyle='#E8EDF5';ctx.fillRect(72,170,1136,2);
+      ctx.fillStyle='#6B7280';ctx.font='16px Arial,"Microsoft YaHei",sans-serif';ctx.fillText('KET Studio',1090,686);
+    };
+    const drawQuestion=(compact=false)=>{
+      drawLines(q.stem,82,compact?214:225,1110,compact?'bold 25px "Microsoft YaHei","PingFang SC",sans-serif':'bold 30px "Microsoft YaHei","PingFang SC",sans-serif','#1F2329',compact?34:42,compact?2:3);
+    };
+    const drawOptions=(active?:'A'|'B'|'C'|'D',revealed=false,compact=false)=>{
+      const top=compact?300:365,cardH=compact?88:126,cardW=550;
+      (['A','B','C','D'] as const).forEach((key,index)=>{
+        const x=72+(index%2)*574,y=top+Math.floor(index/2)*(cardH+16);
+        const isActive=active===key,isCorrect=revealed&&q.answer===key,isWrong=revealed&&q.answer!==key;
+        roundedRect(x,y,cardW,cardH,14,isCorrect?'#E8F7EE':isWrong?'#F3F4F6':isActive?'#EEF3FF':'#FFFFFF',isCorrect?'#1E8E4E':isActive?'#3468E8':'#D8DEE8');
+        ctx.fillStyle=isCorrect?'#1E8E4E':isWrong?'#9CA3AF':isActive?'#3468E8':'#1F2329';
+        ctx.font='bold 25px Arial,"Microsoft YaHei",sans-serif';ctx.fillText(key+'.',x+20,y+35);
+        drawLines(q.options[key],x+66,y+34,cardW-88,'23px "Microsoft YaHei","PingFang SC",sans-serif',isWrong?'#9CA3AF':'#1F2329',30,compact?2:3);
+      });
+    };
+    const draw=(segment:Segment)=>{
+      const heading=segment.kind==='question'?'读题':segment.kind==='intro'?'本题考点':segment.kind==='explanation'?'核心讲解':segment.kind==='option'?'选项 '+segment.option+' 辨析':segment.kind==='answer'?'答案揭晓':q.teaching!.cards[segment.cardIndex||0].title;
+      drawBase(heading);
+      if(segment.kind==='question'){drawQuestion(false);drawOptions();}
+      else if(segment.kind==='intro'||segment.kind==='explanation'){
+        drawQuestion(true);drawOptions(undefined,false,true);roundedRect(72,500,1136,132,16,'#F5F8FF','#DCE6FA');
+        drawLines(segment.text,100,542,1080,'bold 25px "Microsoft YaHei","PingFang SC",sans-serif','#1F2329',36,3);
+      }else if(segment.kind==='option'){
+        drawQuestion(true);drawOptions(segment.option,false,true);roundedRect(72,500,1136,132,16,'#F5F8FF','#3468E8');
+        drawLines(q.teaching!.options[segment.option!],100,542,1080,'bold 25px "Microsoft YaHei","PingFang SC",sans-serif','#1F2329',36,3);
+      }else if(segment.kind==='answer'){
+        drawQuestion(true);drawOptions(undefined,true,true);roundedRect(72,500,1136,132,16,'#E8F7EE','#1E8E4E');
+        drawLines(q.teaching!.answerReveal,100,542,1080,'bold 25px "Microsoft YaHei","PingFang SC",sans-serif','#1F2329',36,3);
+      }else{
+        drawLines(q.stem,82,210,1110,'bold 24px "Microsoft YaHei","PingFang SC",sans-serif','#1F2329',32,2);
+        q.teaching!.cards.forEach((card,index)=>{
+          if(index>(segment.cardIndex??0))return;
+          const x=72+(index%2)*576,y=285+Math.floor(index/2)*170,active=index===segment.cardIndex;
+          roundedRect(x,y,552,150,14,active?'#EEF3FF':'#F8FAFC',active?'#3468E8':'#D9E0EA');
+          roundedRect(x+18,y+15,112,30,9,'#3468E8');
+          ctx.fillStyle='#FFFFFF';ctx.font='bold 17px "Microsoft YaHei",sans-serif';ctx.fillText(card.title,x+31,y+37);
+          drawLines(card.content,x+20,y+70,510,'23px "Microsoft YaHei","PingFang SC",sans-serif',active?'#1F2329':'#6B7280',31,2);
         });
-        await ffmpeg.writeFile('input.webm',new Uint8Array(await webmBlob.arrayBuffer()));
-        const hasAudioTrack=webmBlob.size>0&&hasAudio;
-        const args=['-i','input.webm','-c:v','libx264','-preset','ultrafast','-crf','23','-pix_fmt','yuv420p'];
-        if(hasAudioTrack)args.push('-c:a','aac','-b:a','128k');else args.push('-an');
-        args.push('-movflags','+faststart','output.mp4');
-        await ffmpeg.exec(args);
-        const output=await ffmpeg.readFile('output.mp4');
-        if(typeof output==='string'||!output.length)throw new Error('转码没有生成有效 MP4 文件');
-        downloadBlob(new Blob([output as BlobPart],{type:'video/mp4'}),`KET-${q.id.slice(0,6)}.mp4`);
-        await ffmpeg.deleteFile('input.webm').catch(()=>{});
-        await ffmpeg.deleteFile('output.mp4').catch(()=>{});
-        ffmpeg.terminate();
-        setNotice('MP4 视频已生成（H.264）。建议使用 Windows 播放器检查画面和声音。');
-      }catch(error){
-        setNotice(`MP4 转码失败，没有下载错误格式的文件。请重试 MP4，或将格式切换为 WebM。原因：${error instanceof Error?error.message:'未知错误'}`);
       }
     };
-    const draw=(slide:{title:string;body:string})=>{
-      ctx.fillStyle='#fffaf4';ctx.fillRect(0,0,1280,720);
-      ctx.fillStyle='#9c5428';ctx.font='bold 42px Arial';ctx.fillText('KET Studio · 教学讲解',72,88);
-      ctx.fillStyle='#d8b59a';ctx.fillRect(72,120,1136,3);
-      ctx.fillStyle='#9c5428';ctx.font='bold 38px Arial';ctx.fillText(slide.title.slice(0,32),82,190);
-      ctx.fillStyle='#3b3028';ctx.font='30px Arial';const lines:string[]=[];let line='';for(const char of slide.body){if(ctx.measureText(line+char).width>1080){lines.push(line);line=char;}else line+=char;}if(line)lines.push(line);lines.slice(0,7).forEach((row,index)=>ctx.fillText(row,84,260+index*54));
-      ctx.fillStyle='#b68c70';ctx.font='18px Arial';ctx.fillText('KET Studio',1080,700);
-    };
-    setNotice((videoFormat==='mp4'?'配音已就绪，正在生成 MP4… ':'配音已就绪，正在生成 WebM… ')+'请保持页面打开。');
-    recorder.start(500);
-    const totalSeconds=audioDuration;
-    // Feed speech into the recorded media stream only; do not play it through the speakers.
-    audioSource?.start(0);
-    const started=performance.now();
-    while(performance.now()-started<totalSeconds*1000){const elapsed=(performance.now()-started)/1000;const pageIndex=Math.min(pages.length-1,Math.floor(elapsed/(totalSeconds/pages.length)));draw(pages[pageIndex]);await new Promise(resolve=>setTimeout(resolve,100));}
-    if(recorder.state!=='inactive')recorder.stop();
+
+    let audioContext:AudioContext|undefined;let audioSource:AudioBufferSourceNode|undefined;
+    try{
+      audioContext=new AudioContext();await audioContext.resume();
+      const decoded:AudioBuffer[]=[];
+      for(let i=0;i<segments.length;i++){
+        setNotice('正在生成第 '+(i+1)+'/'+segments.length+' 段配音…视频会按讲解顺序逐段显示。');
+        const response=await fetch('/api/tts',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:segments[i].text})});
+        if(!response.ok){const data=await response.json().catch(()=>({}));throw new Error(data.error||'第 '+(i+1)+' 段配音失败');}
+        const bytes=await response.arrayBuffer();if(!bytes.byteLength)throw new Error('第 '+(i+1)+' 段配音为空');
+        decoded.push(await audioContext.decodeAudioData(bytes));
+      }
+      const sampleRate=audioContext.sampleRate,channels=Math.max(...decoded.map(buffer=>buffer.numberOfChannels)),gapSeconds=0.4;
+      const totalLength=decoded.reduce((sum,buffer)=>sum+buffer.length,0)+Math.ceil(gapSeconds*sampleRate)*(decoded.length-1);
+      const audioBuffer=audioContext.createBuffer(channels,totalLength,sampleRate),starts:number[]=[];let offset=0;
+      decoded.forEach(buffer=>{
+        starts.push(offset/sampleRate);
+        for(let channel=0;channel<channels;channel++)audioBuffer.getChannelData(channel).set(buffer.getChannelData(Math.min(channel,buffer.numberOfChannels-1)),offset);
+        offset+=buffer.length+Math.ceil(gapSeconds*sampleRate);
+      });
+      const durations=decoded.map(buffer=>buffer.duration),stream=canvas.captureStream(25),destination=audioContext.createMediaStreamDestination();
+      audioSource=audioContext.createBufferSource();audioSource.buffer=audioBuffer;audioSource.connect(destination);
+      destination.stream.getAudioTracks().forEach(track=>stream.addTrack(track));
+      if(!destination.stream.getAudioTracks().some(track=>track.readyState==='live'))throw new Error('无法创建视频配音音轨');
+      let recorder:MediaRecorder;
+      try{recorder=new MediaRecorder(stream,{mimeType:mime});}
+      catch{stream.getTracks().forEach(track=>track.stop());throw new Error('浏览器无法创建视频编码器，请更新 Chrome/Edge。');}
+      const chunks:BlobPart[]=[];recorder.ondataavailable=event=>{if(event.data.size)chunks.push(event.data);};
+      recorder.onstop=async()=>{
+        const webmBlob=new Blob(chunks,{type:mime});stream.getTracks().forEach(track=>track.stop());audioSource?.disconnect();
+        if(audioContext)await audioContext.close().catch(()=>{});
+        if(videoFormat==='webm'){downloadBlob(webmBlob,'KET-'+q.id.slice(0,6)+'.webm');setNotice('WebM 视频已生成。请试听并检查画面与配音。');return;}
+        setNotice('正在将视频转换为 MP4（H.264），首次使用需要下载转码组件，请保持页面打开…');
+        try{
+          const [{FFmpeg},{toBlobURL}]=await Promise.all([import('@ffmpeg/ffmpeg'),import('@ffmpeg/util')]),ffmpeg=new FFmpeg(),baseURL='https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd';
+          await ffmpeg.load({coreURL:await toBlobURL(baseURL+'/ffmpeg-core.js','text/javascript'),wasmURL:await toBlobURL(baseURL+'/ffmpeg-core.wasm','application/wasm')});
+          await ffmpeg.writeFile('input.webm',new Uint8Array(await webmBlob.arrayBuffer()));
+          await ffmpeg.exec(['-i','input.webm','-c:v','libx264','-preset','ultrafast','-crf','23','-pix_fmt','yuv420p','-c:a','aac','-b:a','128k','-movflags','+faststart','output.mp4']);
+          const output=await ffmpeg.readFile('output.mp4');if(typeof output==='string'||!output.length)throw new Error('转码没有生成有效 MP4 文件');
+          downloadBlob(new Blob([output as BlobPart],{type:'video/mp4'}),'KET-'+q.id.slice(0,6)+'.mp4');
+          await ffmpeg.deleteFile('input.webm').catch(()=>{});await ffmpeg.deleteFile('output.mp4').catch(()=>{});ffmpeg.terminate();
+          setNotice('MP4 视频已生成（H.264）。建议使用 Windows 播放器检查画面和声音。');
+        }catch(error){setNotice('MP4 转码失败，没有下载错误格式的文件。原因：'+(error instanceof Error?error.message:'未知错误'));}
+      };
+      setNotice('配音已按正常课堂语速逐段生成，正在录制同步画面…请保持页面打开。');
+      recorder.start(500);draw(segments[0]);audioSource.start(0);
+      const started=performance.now(),totalSeconds=audioBuffer.duration;
+      while(performance.now()-started<totalSeconds*1000){
+        const elapsed=(performance.now()-started)/1000;let activeIndex=starts.length-1;
+        for(let i=0;i<starts.length;i++){if(elapsed<starts[i]+durations[i]+gapSeconds){activeIndex=i;break;}}
+        draw(segments[activeIndex]);await new Promise(resolve=>setTimeout(resolve,80));
+      }
+      if(recorder.state!=='inactive')recorder.stop();
+    }catch(error){
+      if(audioSource)audioSource.disconnect();if(audioContext)await audioContext.close().catch(()=>{});
+      setNotice('视频生成失败：'+(error instanceof Error?error.message:'未知错误')+'。请稍后重试。');
+    }
   };
   const visible=questions.filter(q=>filter==='all'||(filter==='ready'?q.status==='ready':filter==='failed'?q.status==='failed':q.status!=='ready'));
   return <main className="shell"><aside className="sidebar"><div className="brand"><div className="brand-mark">K</div><div><b>KET Studio</b><small>TEACHING WORKSPACE</small></div></div><div className="side-label">工作空间</div><button className="nav active">▦　制作工作台</button><button className="nav" onClick={()=>setTab('tasks')}>◷　任务队列 <span>{counts.queued}</span></button><div className="side-bottom"><div className="help-card"><b>制作小贴士</b><p>先校对题目和答案，再生成教学内容，能显著降低 AI 讲解错误。</p></div><small> KET Studio v1.0 · Preview</small></div></aside>
