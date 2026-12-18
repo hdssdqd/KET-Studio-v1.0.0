@@ -19,6 +19,7 @@ export type TeachingContent = {
   answerReveal: string;
   cards: { kind: string; title: string; content: string }[];
   script: string;
+  videoScript?: string;
   estimatedSeconds: number;
 };
 export type StoredProject = {
