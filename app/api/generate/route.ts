@@ -60,32 +60,49 @@ function toText(value: unknown, preferredKeys: string[] = []): string {
 
 function normalizeContent(input: unknown): unknown {
   if (!isRecord(input)) return input;
-  const options = isRecord(input.options) ? input.options : {};
+  const rawOptions = input.options;
+  const optionEntries: Record<string, unknown> = {};
+  if (isRecord(rawOptions)) {
+    for (const key of ['A', 'B', 'C', 'D']) optionEntries[key] = rawOptions[key];
+  } else if (Array.isArray(rawOptions)) {
+    rawOptions.forEach((item, index) => {
+      const key = isRecord(item)
+        ? String(item.key ?? item.letter ?? item.label ?? item.option ?? '').toUpperCase().replace(/[^A-D]/g, '').slice(0, 1)
+        : '';
+      const target = ['A', 'B', 'C', 'D'].includes(key) ? key : ['A', 'B', 'C', 'D'][index];
+      if (target) optionEntries[target] = isRecord(item)
+        ? (item.text ?? item.content ?? item.value ?? item.optionText ?? item.explanation ?? item)
+        : item;
+    });
+  }
   const cards = Array.isArray(input.cards) ? input.cards : [];
   return {
     ...input,
-    intro: toText(input.intro, ['text', 'content']),
-    explanation: toText(input.explanation, ['text', 'content']),
+    intro: toText(input.intro, ['text', 'content', 'description']),
+    explanation: toText(input.explanation, ['text', 'content', 'description']),
     options: {
-      A: toText(options.A, ['explanation', 'text', 'content', 'description']),
-      B: toText(options.B, ['explanation', 'text', 'content', 'description']),
-      C: toText(options.C, ['explanation', 'text', 'content', 'description']),
-      D: toText(options.D, ['explanation', 'text', 'content', 'description']),
+      A: toText(optionEntries.A, ['text', 'label', 'value', 'content', 'description', 'explanation', 'option']),
+      B: toText(optionEntries.B, ['text', 'label', 'value', 'content', 'description', 'explanation', 'option']),
+      C: toText(optionEntries.C, ['text', 'label', 'value', 'content', 'description', 'explanation', 'option']),
+      D: toText(optionEntries.D, ['text', 'label', 'value', 'content', 'description', 'explanation', 'option']),
     },
-    answerReveal: toText(input.answerReveal, ['text', 'content', 'explanation']),
-    cards: cards.map(card => {
+    answerReveal: toText(input.answerReveal, ['text', 'content', 'explanation', 'description']),
+    cards: cards.map((card, index) => {
+      if (typeof card === 'string') {
+        return { kind: ['考点卡', '易错点卡', '记忆点卡', '拓展卡'][index] || '拓展卡', title: '知识补充', content: card };
+      }
       if (!isRecord(card)) return card;
       return {
         ...card,
         kind: toText(card.kind),
-        title: toText(card.title, ['text', 'content']),
-        content: toText(card.content, ['text', 'explanation', 'description']),
+        title: toText(card.title, ['text', 'content', 'label']),
+        content: toText(card.content, ['text', 'explanation', 'description', 'details']),
       };
     }),
-    script: toText(input.script, ['text', 'content', 'segments', 'lines']),
+    script: toText(input.script, ['text', 'content', 'segments', 'lines', 'sentences']),
     estimatedSeconds: typeof input.estimatedSeconds === 'string'
       ? Number.parseInt(input.estimatedSeconds, 10)
-      : input.estimatedSeconds,
+      : (typeof input.estimatedSeconds === 'number' ? input.estimatedSeconds : 90),
   };
 }
 
@@ -140,8 +157,8 @@ export async function POST(req: Request) {
           max_tokens: 6000,
           response_format: { type: 'json_object' },
           messages: [
-            { role: 'system', content: '你是严谨的 KET 教学内容生成器。必须输出单个合法 JSON 对象。options.A-D 和 script 都必须是字符串。' },
-            { role: 'user', content: attempt === 0 ? prompt : `${prompt}\n\n上一次输出未通过数据结构检查。请重新生成完整 JSON，尤其确保 options.A-D 是字符串、script 是字符串、cards 是四个对象组成的数组。` },
+            { role: 'system', content: '你是严谨的 KET 教学内容生成器。必须输出单个合法 JSON 对象。options.A-D 和 script 最终都必须转换为字符串；选项若以对象或数组给出，请提取其中的 text/label/value/content；讲解稿若以句子数组给出，请按顺序合并。' },
+            { role: 'user', content: attempt === 0 ? prompt : `${prompt}\n\n上一次输出未通过数据结构检查。请重新生成完整 JSON，尤其确保 options.A-D 各自包含选项的可读文本，script 是完整讲解稿；不要在 JSON 后附加解释文字。` },
           ],
         }),
         signal: AbortSignal.timeout(55_000),
