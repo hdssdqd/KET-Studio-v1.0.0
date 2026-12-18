@@ -49,9 +49,9 @@ export default function Studio(){
       .replace(/\s*[（(]\s*\d+(?:\.\d+)?\s*(?:分|分数|points?|marks?)\s*[）)]/ig,'')
       .replace(/\s+\d+(?:\.\d+)?\s*(?:分|points?|marks?)\s*$/ig,'')
       .replace(/[ \t]+/g,' ').trim();
-    const speechText=(value:string)=>cleanText(value).replace(/_{3,}/g,'控');
+    const speechText=(value:string)=>cleanText(value).replace(/_+/g,'控');
     const compactSpeech=(value:string,maxChars:number)=>{
-      const clean=speechText(value).replace(/\s+/g,' ').trim();
+      const clean=cleanText(value).replace(/\s+/g,' ').trim();
       const sentences=clean.split(/(?<=[。！？.!?])\s*/).filter(Boolean);
       let result=sentences[0]||clean;
       if(result.length>maxChars){const cut=result.slice(0,maxChars);const boundary=Math.max(cut.lastIndexOf('，'),cut.lastIndexOf('；'),cut.lastIndexOf('、'));result=(boundary>Math.floor(maxChars*.55)?cut.slice(0,boundary):cut).replace(/[，、；：\s]+$/,'')+'。';}
