@@ -29,7 +29,7 @@ function splitText(text: string): string[] {
       let breakAt = -1;
 
       for (let i = end - 1; i >= minBreak; i -= 1) {
-        if (/[，。！？；：、,.!?;:\\s]/u.test(chars[i])) {
+        if (/[，。！？；：、,.!?;:\s]/u.test(chars[i])) {
           breakAt = i + 1;
           break;
         }
