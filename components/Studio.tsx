@@ -172,7 +172,7 @@ export default function Studio(){
         rounded(112,410,1056,190,20,'#FFF5EC','#F0D5BD');
         rounded(138,428,126,36,11,palette.orange);ctx.fillStyle='#FFFFFF';ctx.font='bold 16px "Microsoft YaHei",sans-serif';ctx.fillText(String((segment.cardIndex||0)+1).padStart(2,'0')+' / '+String(cards.length).padStart(2,'0'),156,452);
         ctx.fillStyle=palette.ink;ctx.font='bold 30px "Microsoft YaHei","PingFang SC",sans-serif';ctx.fillText(item?.title||'知识点',286,454);
-        fitRich(item?.card?.content||segment.text,140,505,990,3,32,21);rounded(140,572,220,5,3,palette.orange);
+        fitRich(item?.card?.content||segment.text,140,505,990,3,32);rounded(140,572,220,5,3,palette.orange);
       }
     };
 
