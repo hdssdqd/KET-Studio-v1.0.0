@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { EdgeTTS } from 'node-edge-tts';
+import * as tencentcloud from 'tencentcloud-sdk-nodejs-tts';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -10,109 +10,161 @@ const schema = z.object({
   voice: z.string().trim().min(1).max(100).optional(),
 });
 
-const RETRY_DELAYS_MS = [3_000, 6_000, 12_000];
-const RATE_LIMIT_GAP_MS = 3_500;
-const RATE_LIMIT_COOLDOWN_MS = 60_000;
+// 精品音色智付：普通话女声，适合当前中英混合的中文讲解段落。
+const DEFAULT_VOICE_TYPE = 101055;
+const MAX_CHUNK_LENGTH = 140;
 
-// Serialize TTS work within this server process so simultaneous users do not
-// create a burst of Edge TTS WebSocket handshakes.
-let ttsQueue: Promise<void> = Promise.resolve();
-let rateLimitModeUntil = 0;
-let lastTtsStartedAt = 0;
+type WavParts = { format: Buffer; data: Buffer };
 
-function sleep(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
+function splitText(text: string): string[] {
+  const chars = Array.from(text.trim());
+  const chunks: string[] = [];
+  let start = 0;
 
-function isRateLimitError(error: unknown) {
-  const message = error instanceof Error ? error.message : String(error);
-  return /(?:unexpected server response|handshake rejected).*\b429\b/i.test(message)
-    || /\b429\b/.test(message);
-}
+  while (start < chars.length) {
+    let end = Math.min(start + MAX_CHUNK_LENGTH, chars.length);
 
-async function generateAudio(text: string, voice: string, lang: string) {
-  const chunks: Buffer[] = [];
+    if (end < chars.length) {
+      const minBreak = start + Math.floor(MAX_CHUNK_LENGTH * 0.55);
+      let breakAt = -1;
 
-  const tts = new EdgeTTS({
-    voice,
-    lang,
-    outputFormat: 'audio-24khz-48kbitrate-mono-mp3',
-    rate: '+0%',
-    timeout: 55_000,
-  });
-
-  for await (const chunk of tts.streamAudio(text)) {
-    if (Buffer.isBuffer(chunk)) chunks.push(chunk);
-  }
-
-  if (!chunks.length) {
-    throw new Error('Edge TTS 没有返回音频数据，请稍后重试。');
-  }
-
-  return Buffer.concat(chunks);
-}
-
-function enqueueTts<T>(work: () => Promise<T>): Promise<T> {
-  const result = ttsQueue.then(work, work);
-  ttsQueue = result.then(() => undefined, () => undefined);
-  return result;
-}
-
-/**
- * Generate speech with Microsoft Edge's online TTS service.
- * Requests are serialized per server process. If Edge TTS returns HTTP 429,
- * back off and retry; after the first 429, pace subsequent requests for a
- * short cooldown period instead of slowing every request from the start.
- */
-export async function POST(req: Request) {
-  try {
-    const input = schema.parse(await req.json());
-    const voice = input.voice || 'zh-CN-XiaoyiNeural';
-    const lang = voice.split('-').slice(0, 2).join('-') || 'zh-CN';
-
-    const audio = await enqueueTts(async () => {
-      for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
-        if (Date.now() < rateLimitModeUntil && lastTtsStartedAt > 0) {
-          const waitMs = lastTtsStartedAt + RATE_LIMIT_GAP_MS - Date.now();
-          if (waitMs > 0) await sleep(waitMs);
-        }
-
-        lastTtsStartedAt = Date.now();
-
-        try {
-          const result = await generateAudio(input.text, voice, lang);
-          if (Date.now() < rateLimitModeUntil) {
-            // Keep the adaptive pacing active while a batch is being generated.
-            rateLimitModeUntil = Date.now() + RATE_LIMIT_COOLDOWN_MS;
-          }
-          return result;
-        } catch (error) {
-          const retryDelay = RETRY_DELAYS_MS[attempt];
-          if (!isRateLimitError(error) || retryDelay === undefined) {
-            throw error;
-          }
-
-          rateLimitModeUntil = Date.now() + RATE_LIMIT_COOLDOWN_MS;
-          console.warn(
-            `[TTS] Edge TTS returned 429; retrying in ${retryDelay / 1000}s (attempt ${attempt + 1}/3).`,
-          );
-          await sleep(retryDelay);
+      for (let i = end - 1; i >= minBreak; i -= 1) {
+        if (/[，。！？；：、,.!?;:\\s]/u.test(chars[i])) {
+          breakAt = i + 1;
+          break;
         }
       }
 
-      throw new Error('Edge TTS 请求过于频繁，自动重试后仍未恢复，请稍后再试。');
-    });
+      if (breakAt > start) end = breakAt;
+    }
+
+    const chunk = chars.slice(start, end).join('').trim();
+    if (chunk) chunks.push(chunk);
+    start = end;
+  }
+
+  return chunks;
+}
+
+function readWav(buffer: Buffer): WavParts {
+  if (buffer.toString('ascii', 0, 4) !== 'RIFF' || buffer.toString('ascii', 8, 12) !== 'WAVE') {
+    throw new Error('腾讯云返回的音频不是有效 WAV 文件。');
+  }
+
+  let offset = 12;
+  let format: Buffer | undefined;
+  let data: Buffer | undefined;
+
+  while (offset + 8 <= buffer.length) {
+    const chunkId = buffer.toString('ascii', offset, offset + 4);
+    const chunkSize = buffer.readUInt32LE(offset + 4);
+    const chunkStart = offset + 8;
+    const chunkEnd = chunkStart + chunkSize;
+
+    if (chunkEnd > buffer.length) break;
+    if (chunkId === 'fmt ') format = buffer.subarray(chunkStart, chunkEnd);
+    if (chunkId === 'data') data = buffer.subarray(chunkStart, chunkEnd);
+
+    offset = chunkEnd + (chunkSize % 2);
+  }
+
+  if (!format || !data) {
+    throw new Error('腾讯云返回的 WAV 音频缺少必要的数据块。');
+  }
+
+  return { format, data };
+}
+
+function combineWav(buffers: Buffer[]): Buffer {
+  const parts = buffers.map(readWav);
+  const format = parts[0].format;
+  const formatBytes = Buffer.concat(parts.map((part) => part.format));
+  if (parts.some((part) => !part.format.equals(format))) {
+    throw new Error('腾讯云分段音频格式不一致，无法合并。');
+  }
+
+  const audioData = Buffer.concat(parts.map((part) => part.data));
+  const output = Buffer.alloc(12 + 8 + format.length + 8 + audioData.length);
+  let offset = 0;
+
+  output.write('RIFF', offset); offset += 4;
+  output.writeUInt32LE(output.length - 8, offset); offset += 4;
+  output.write('WAVE', offset); offset += 4;
+  output.write('fmt ', offset); offset += 4;
+  output.writeUInt32LE(format.length, offset); offset += 4;
+  format.copy(output, offset); offset += format.length;
+  output.write('data', offset); offset += 4;
+  output.writeUInt32LE(audioData.length, offset); offset += 4;
+  audioData.copy(output, offset);
+
+  return output;
+}
+
+function getTtsClient() {
+  const secretId = process.env.TENCENTCLOUD_SECRET_ID;
+  const secretKey = process.env.TENCENTCLOUD_SECRET_KEY;
+
+  if (!secretId || !secretKey) {
+    throw new Error('缺少腾讯云 TTS 密钥配置，请检查 CloudBase 环境变量。');
+  }
+
+  const TtsClient = tencentcloud.tts.v20190823.Client;
+  return new TtsClient({
+    credential: { secretId, secretKey },
+    region: process.env.TENCENTCLOUD_REGION || 'ap-shanghai',
+    profile: {
+      httpProfile: {
+        endpoint: 'tts.tencentcloudapi.com',
+        reqTimeout: 30,
+      },
+    },
+  });
+}
+
+export async function POST(req: Request) {
+  try {
+    const input = schema.parse(await req.json());
+    const voiceType = input.voice ? Number(input.voice) : DEFAULT_VOICE_TYPE;
+
+    if (!Number.isInteger(voiceType) || voiceType <= 0) {
+      return NextResponse.json({ error: '音色 ID 无效。' }, { status: 400 });
+    }
+
+    const client = getTtsClient();
+    const textChunks = splitText(input.text);
+    const audioChunks: Buffer[] = [];
+
+    for (const text of textChunks) {
+      const result = await client.TextToVoice({
+        Text: text,
+        SessionId: crypto.randomUUID(),
+        VoiceType: voiceType,
+        PrimaryLanguage: 1,
+        SampleRate: 16000,
+        Codec: 'wav',
+        Speed: 0,
+        Volume: 0,
+      });
+
+      if (!result.Audio) {
+        throw new Error('腾讯云 TTS 没有返回音频数据。');
+      }
+
+      audioChunks.push(Buffer.from(result.Audio, 'base64'));
+    }
+
+    const audio = audioChunks.length === 1 ? audioChunks[0] : combineWav(audioChunks);
 
     return new Response(new Uint8Array(audio), {
       headers: {
-        'Content-Type': 'audio/mpeg',
-        'Content-Disposition': 'inline; filename="ket-lesson.mp3"',
+        'Content-Type': 'audio/wav',
+        'Content-Disposition': 'inline; filename="ket-lesson.wav"',
         'Cache-Control': 'no-store',
       },
     });
   } catch (error) {
-    console.error('[TTS] Edge TTS 配音失败:', error);
-    const message = error instanceof Error ? error.message : 'Edge TTS 配音失败';
-    return NextResponse.json({ error: `Edge TTS 配音失败：${message}` }, { status: 502 });
+    console.error('[TTS] 腾讯云语音合成失败:', error);
+    const message = error instanceof Error ? error.message : '腾讯云 TTS 请求失败';
+    return NextResponse.json({ error: `腾讯云 TTS 配音失败：${message}` }, { status: 502 });
   }
 }
