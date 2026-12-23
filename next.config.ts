@@ -1,7 +1,7 @@
 import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
-  serverExternalPackages: ['mammoth', 'pptxgenjs', 'node-edge-tts', 'ws'],
+  serverExternalPackages: ['mammoth', 'pptxgenjs', 'tencentcloud-sdk-nodejs-tts'],
 };
 
 export default nextConfig;
