@@ -26,11 +26,8 @@ const cleanNarrationText=(value:string)=>value
 const spokenText=(value:string)=>cleanNarrationText(value).replace(/_+/g,'控');
 function getNarrationSegments(q:Question):NarrationSegment[]{
   if(!q.teaching)return [];
-  const cards=[
-    {title:'考点',card:q.teaching.cards.find(card=>/考点/.test(card.kind+' '+card.title))},
-    {title:'易错点',card:q.teaching.cards.find(card=>/易错/.test(card.kind+' '+card.title))},
-    {title:'记忆点',card:q.teaching.cards.find(card=>/记忆/.test(card.kind+' '+card.title))}
-  ].filter(item=>item.card);
+  // Preserve every generated knowledge card in its original order; never silently drop the fourth card.
+  const cards=q.teaching.cards.map(card=>({title:card.title,card}));
   const segments:NarrationSegment[]=[{kind:'question',text:'我们先读题。'+spokenText(q.stem)+'。选项是：A，'+spokenText(q.options.A)+'；B，'+spokenText(q.options.B)+'；C，'+spokenText(q.options.C)+'。'}];
   (['A','B','C'] as const).forEach(key=>segments.push({kind:'option',option:key,text:key+'选项。'+spokenText(q.teaching!.options[key])}));
   segments.push({kind:'answer',text:q.answer?'所以正确答案是'+q.answer+'。'+spokenText(q.teaching.answerReveal):'请老师根据课堂答案核对本题。'});
@@ -79,11 +76,8 @@ export default function Studio(){
     if(!mime){setNotice('当前浏览器没有可用的视频编码格式。');return;}
 
     const segments=getNarrationSegments(q);
-    const cards=[
-      {title:'考点',card:q.teaching.cards.find(card=>/考点/.test(card.kind+' '+card.title))},
-      {title:'易错点',card:q.teaching.cards.find(card=>/易错/.test(card.kind+' '+card.title))},
-      {title:'记忆点',card:q.teaching.cards.find(card=>/记忆/.test(card.kind+' '+card.title))}
-    ].filter(item=>item.card);
+    // Render all cards from the editable teaching data, including 拓展/记忆类第四张卡。
+    const cards=q.teaching.cards.map(card=>({title:card.title,card}));
 
     const rounded=(x:number,y:number,w:number,h:number,r:number,fill:string,stroke?:string)=>{
       ctx.beginPath();ctx.roundRect(x,y,w,h,r);ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=2;ctx.stroke();}
@@ -140,6 +134,19 @@ export default function Studio(){
       ctx.fillStyle=active?'#FFFFFF':palette.orangeDark;ctx.font='bold 23px Arial,sans-serif';ctx.fillText(key,x+32,y+42);
       fitPlain(cleanNarrationText(q.options[key]),x+82,y+42,w-106,2,30);
     };
+    const drawQuestionContext=(y:number,height:number)=>{
+      rounded(88,y,1104,height,22,'#FFFFFF','#EADFD5');
+      rounded(108,y+14,112,30,10,'#FFF0E2');
+      ctx.fillStyle=palette.orangeDark;ctx.font='bold 14px Arial,sans-serif';ctx.fillText('QUESTION',126,y+35);
+      fitPlain(cleanNarrationText(q.stem),126,y+78,1028,2,31);
+      const optionY=y+height-58,optionW=330;
+      (['A','B','C'] as const).forEach((key,index)=>{
+        const x=112+index*352;
+        rounded(x,optionY,optionW,43,11,'#FFF8F1','#F0DDCB');
+        ctx.fillStyle=palette.orangeDark;ctx.font='bold 17px Arial,sans-serif';ctx.fillText(key+'.',x+12,optionY+27);
+        fitPlain(cleanNarrationText(q.options[key]),x+48,optionY+27,optionW-60,1,22);
+      });
+    };
     const draw=(segment:typeof segments[number])=>{
       if(segment.kind==='question'){
         drawHeader('01  /  READ','先读题目');rounded(68,200,1144,420,28,'#FFFFFF','#F0DDCB');
@@ -147,11 +154,12 @@ export default function Studio(){
         fitPlain(cleanNarrationText(q.stem),102,318,1055,3,48);
         ['A','B','C'].forEach((key,index)=>optionCard(key as 'A'|'B'|'C',102+(index%2)*535,445+Math.floor(index/2)*82,510,68));
       }else if(segment.kind==='option'){
-        drawHeader('02  /  THINK','逐项分析');rounded(68,200,1144,420,28,'#FFFFFF','#F0DDCB');
-        rounded(96,225,1088,66,18,'#FFF5EC');ctx.fillStyle=palette.orangeDark;ctx.font='bold 23px "Microsoft YaHei",sans-serif';ctx.fillText('看清选项，再判断理由',122,266);
-        ['A','B','C'].forEach((key,index)=>optionCard(key as 'A'|'B'|'C',102+(index%2)*535,322+Math.floor(index/2)*116,510,94,key===segment.option));
-        rounded(102,560,1080,48,14,'#FCE8D7');ctx.fillStyle=palette.orangeDark;ctx.font='bold 20px "Microsoft YaHei",sans-serif';ctx.fillText('重点辨析',124,591);
-        fitPlain(q.teaching!.options[segment.option!],250,578,900,2,25);
+        drawHeader('02  /  THINK','逐项分析');
+        drawQuestionContext(190,224);
+        rounded(88,432,1104,190,22,'#FFFFFF','#F0DDCB');
+        rounded(112,454,1056,48,13,'#FFF0E2');
+        ctx.fillStyle=palette.orangeDark;ctx.font='bold 21px "Microsoft YaHei",sans-serif';ctx.fillText('重点辨析 · '+segment.option,134,485);
+        fitPlain(q.teaching!.options[segment.option!],132,545,1010,2,31);
       }else if(segment.kind==='answer'){
         drawHeader('03  /  ANSWER','答案揭晓');rounded(68,200,1144,420,28,'#FFFFFF','#F0DDCB');
         rounded(110,250,1060,120,24,'#EAF4EA','#CDE3D0');ctx.fillStyle='#34764A';ctx.font='bold 25px "Microsoft YaHei",sans-serif';ctx.fillText('正确答案',148,298);
@@ -159,10 +167,12 @@ export default function Studio(){
         fitPlain(q.teaching!.answerReveal,150,450,970,3,42);
       }else{
         const item=cards[segment.cardIndex||0];drawHeader('04  /  KEY POINTS',item?.title||'知识小结');
-        rounded(68,200,1144,420,28,'#FFFFFF','#F0DDCB');rounded(108,240,1064,340,26,'#FFF5EC','#F0D5BD');
-        rounded(145,278,126,40,12,palette.orange);ctx.fillStyle='#FFFFFF';ctx.font='bold 18px "Microsoft YaHei",sans-serif';ctx.fillText(String((segment.cardIndex||0)+1).padStart(2,'0')+' / 03',166,305);
-        ctx.fillStyle=palette.ink;ctx.font='bold 36px "Microsoft YaHei","PingFang SC",sans-serif';ctx.fillText(item?.title||'知识点',145,385);
-        fitRich(item?.card?.content||segment.text,150,455,960,3,48);rounded(145,540,220,5,3,palette.orange);
+        drawQuestionContext(190,184);
+        rounded(88,390,1104,232,24,'#FFFFFF','#F0DDCB');
+        rounded(112,410,1056,190,20,'#FFF5EC','#F0D5BD');
+        rounded(138,428,126,36,11,palette.orange);ctx.fillStyle='#FFFFFF';ctx.font='bold 16px "Microsoft YaHei",sans-serif';ctx.fillText(String((segment.cardIndex||0)+1).padStart(2,'0')+' / '+String(cards.length).padStart(2,'0'),156,452);
+        ctx.fillStyle=palette.ink;ctx.font='bold 30px "Microsoft YaHei","PingFang SC",sans-serif';ctx.fillText(item?.title||'知识点',286,454);
+        fitRich(item?.card?.content||segment.text,140,505,990,3,32);rounded(140,572,220,5,3,palette.orange);
       }
     };
 
