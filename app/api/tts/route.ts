@@ -26,8 +26,8 @@ function sleep(ms: number) {
 
 function isRateLimitError(error: unknown) {
   const message = error instanceof Error ? error.message : String(error);
-  return /(?:unexpected server response|handshake rejected).*\\b429\\b/i.test(message)
-    || /\\b429\\b/.test(message);
+  return /(?:unexpected server response|handshake rejected).*\b429\b/i.test(message)
+    || /\b429\b/.test(message);
 }
 
 async function generateAudio(text: string, voice: string, lang: string) {
