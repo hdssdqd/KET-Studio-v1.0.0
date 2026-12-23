@@ -78,7 +78,6 @@ function readWav(buffer: Buffer): WavParts {
 function combineWav(buffers: Buffer[]): Buffer {
   const parts = buffers.map(readWav);
   const format = parts[0].format;
-  const formatBytes = Buffer.concat(parts.map((part) => part.format));
   if (parts.some((part) => !part.format.equals(format))) {
     throw new Error('腾讯云分段音频格式不一致，无法合并。');
   }
