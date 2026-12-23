@@ -45,6 +45,7 @@ export async function POST(req: Request) {
       },
     });
   } catch (error) {
+    console.error('[TTS] Edge TTS 配音失败:', error);
     const message = error instanceof Error ? error.message : 'Edge TTS 配音失败';
     return NextResponse.json({ error: `Edge TTS 配音失败：${message}` }, { status: 502 });
   }
