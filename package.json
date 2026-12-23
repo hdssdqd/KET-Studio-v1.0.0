@@ -23,7 +23,7 @@
     "zod": "^3.25.76",
     "@ffmpeg/ffmpeg": "^0.12.15",
     "@ffmpeg/util": "^0.12.2",
-    "node-edge-tts": "^1.2.12"
+    "tencentcloud-sdk-nodejs-tts": "^4.1.360"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
