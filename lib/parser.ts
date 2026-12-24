@@ -38,7 +38,7 @@ export function parseQuestion(block: string, source = '粘贴文本'): Question 
 
   // Extract explanation first, regardless of whether it appears on the same
   // line as the answer/options. Support both bracketed and plain labels.
-  const explanationLabel = /(?:【\s*(?:答案解析|解析|explanation|rationale)\s*】|\b(?:答案解析|解析|explanation|rationale)\s*[:：])/i;
+  const explanationLabel = /(?:【\s*(?:答案解析|解析|explanation|rationale)\s*】|(?:答案解析|解析)\s*[:：]|\b(?:explanation|rationale)\b\s*[:：])/i;
   const explanationMatch = explanationLabel.exec(normalized);
   let working = normalized;
   let explanation = '';
@@ -48,7 +48,7 @@ export function parseQuestion(block: string, source = '粘贴文本'): Question 
   }
 
   // Answer labels may be 【答案】A, 答案：A, Answer: A, etc.
-  const answerLabel = /(?:【\s*(?:正确答案|参考答案|答案|answer)\s*】|\b(?:正确答案|参考答案|答案|correct\s*answer|answer)\s*(?:is|为|是|[:：])?)\s*[:：]?\s*\(?([ABC])\)?\b/i;
+  const answerLabel = /(?:【\s*(?:正确答案|参考答案|答案|answer)\s*】\s*|(?:正确答案|参考答案|答案)\s*(?:(?:is|为|是)\s*)?[:：]?\s*|\b(?:correct\s*answer|answer)\b\s*(?:is\s*)?[:：]?\s*)\(?([ABC])\)?(?![A-Za-z])/i;
   const answerMatch = answerLabel.exec(working);
   const answer = answerMatch?.[1]?.toUpperCase() ?? '';
   if (answerMatch) {
